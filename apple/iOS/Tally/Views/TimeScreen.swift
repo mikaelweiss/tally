@@ -1,0 +1,222 @@
+import SwiftUI
+import TallyCore
+import TallyUI
+
+struct TimeScreen: View {
+    private enum EntrySheet: Identifiable {
+        case new
+        case edit(TimeEntryDetail)
+
+        var id: String {
+            switch self {
+            case .new: "new"
+            case .edit(let detail): detail.id
+            }
+        }
+    }
+
+    @Environment(MobileStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var sheet: EntrySheet?
+    @State private var isConnecting = false
+    @State private var noInvite: InviteLink?
+
+    private var title: String {
+        Calendar.current.isDateInToday(store.selectedDate)
+            ? String(localized: "Today")
+            : store.selectedDate.formatted(.dateTime.weekday(.wide))
+    }
+
+    private var dayMinutes: Int64 {
+        store.dayEntries.reduce(0) { $0 + $1.totalMinutes(asOf: store.now) }
+    }
+
+    var body: some View {
+        let isClosed = store.isWeekClosed(store.selectedDate)
+        let resting = store.dayEntries.filter { $0.runningSegment == nil }
+        NavigationStack {
+            List {
+                Group {
+                    WeekStrip()
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    if let timer = store.activeTimer {
+                        Section {
+                            RunningTimer(timer: timer)
+                                .contentShape(Rectangle())
+                                .onTapGesture { sheet = .edit(timer) }
+                        }
+                    }
+                    if resting.isEmpty, store.activeTimer == nil {
+                        EmptyMessage("Nothing tracked yet", message: "Each hour you track adds a mark.") {
+                            if !isClosed { WideButton("New Entry") { sheet = .new }.frame(width: 180) }
+                        }
+                        .padding(.top, 40)
+                        .listRowBackground(Color.clear)
+                    } else {
+                        Section {
+                            ForEach(resting) { detail in
+                                row(detail, isClosed: isClosed)
+                            }
+                        } footer: {
+                            HStack(spacing: 8) {
+                                Text("Day")
+                                Text(TimeMath.formatHM(minutes: dayMinutes)).fontWeight(.semibold).foregroundStyle(Color.tallyText)
+                                Spacer()
+                                Text("This week")
+                                Text(TimeMath.formatHM(minutes: store.weekTotalMinutes)).fontWeight(.semibold).foregroundStyle(Color.tallyText)
+                            }
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(Color.tallySecondary)
+                            .padding(.top, 6)
+                        }
+                    }
+                }
+                .listRowBackground(Color.tallySurface)
+            }
+            .listSectionSpacing(16)
+            .scrollContentBackground(.hidden)
+            .background(Color.tallyGrouped)
+            .refreshable { await store.syncNow() }
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { workspaceMenu }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("New Entry", systemImage: "plus") { sheet = .new }
+                        .disabled(isClosed)
+                }
+            }
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .new: NewEntryScreen()
+                case .edit(let detail): EditEntryScreen(detail: detail)
+                }
+            }
+            .sheet(isPresented: $isConnecting) { ConnectView(invite: $noInvite) }
+        }
+    }
+
+    private func row(_ detail: TimeEntryDetail, isClosed: Bool) -> some View {
+        let isLocked = detail.entry.isLocked || isClosed
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(detail.projectName).font(.headline)
+                    if isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.tallyTertiary)
+                            .accessibilityLabel("Locked")
+                    }
+                }
+                Text("\(detail.clientName) · \(detail.taskName)")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.tallySecondary)
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            Spacer(minLength: 0)
+            Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now)))
+                .font(.body.weight(.medium).monospacedDigit())
+            TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
+                .disabled(isLocked)
+                .opacity(isLocked ? 0.4 : 1)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { if !isLocked { sheet = .edit(detail) } }
+        .swipeActions {
+            if !isLocked {
+                Button("Delete", systemImage: "trash", role: .destructive) { store.deleteEntry(detail.id) }
+            }
+        }
+    }
+
+    private var workspaceMenu: some View {
+        Menu {
+            Picker("Workspace", selection: Binding { store.currentWorkspace?.id } set: { id in
+                if let workspace = store.workspaces.first(where: { $0.id == id }) { store.selectWorkspace(workspace) }
+            }) {
+                ForEach(store.workspaces) { Text($0.name).tag(Optional($0.id)) }
+            }
+            Button("Add Workspace…") { isConnecting = true }
+        } label: {
+            HStack(spacing: 5) {
+                Text(store.currentWorkspace?.name ?? "").font(.subheadline.weight(.medium)).lineLimit(1)
+                Image(systemName: store.isOffline ? "wifi.slash" : "chevron.up.chevron.down").font(.caption2)
+            }
+            .foregroundStyle(Color.tallySecondary)
+        }
+        .accessibilityLabel("Workspace")
+        .accessibilityValue(store.isOffline ? "\(store.currentWorkspace?.name ?? ""), offline" : store.currentWorkspace?.name ?? "")
+    }
+}
+
+private struct RunningTimer: View {
+    @Environment(MobileStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let timer: TimeEntryDetail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(timer.projectName).font(.title3.bold())
+            Text("\(timer.clientName) · \(timer.taskName)")
+                .font(.subheadline)
+                .foregroundStyle(Color.tallySecondary)
+            HStack {
+                Text(TimeMath.formatHM(minutes: timer.totalMinutes(asOf: store.now)))
+                    .font(.system(size: 52, weight: .bold).monospacedDigit())
+                    .foregroundStyle(Color.tallyAccent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer()
+                TimerButton(isRunning: true, size: 60) { store.toggleTimer(for: timer) }
+            }
+        }
+        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+        .padding(.vertical, 6)
+    }
+}
+
+private struct WeekStrip: View {
+    @Environment(MobileStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(store.weekDays) { day in
+                let isSelected = day.dateString == DateFormatting.ymd(store.selectedDate)
+                Button {
+                    if let date = DateFormatting.parseYMD(day.dateString) { store.selectDate(date) }
+                } label: {
+                    VStack(spacing: 7) {
+                        Text(day.shortLabel.prefix(1))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
+                        HourMarks(minutes: day.minutes, height: 14)
+                            .foregroundStyle(isSelected ? Color.tallyText : .tallyTertiary)
+                            .minimumScaleFactor(0.5)
+                        Text(TimeMath.formatHM(minutes: day.minutes))
+                            .font(.footnote.weight(isSelected ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(day.minutes > 0 ? Color.tallyText : isSelected ? .tallySecondary : .tallyTertiary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(isSelected ? Color.tallySurface : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(day.shortLabel) \(day.dayNumber)")
+                .accessibilityValue(TimeMath.formatHM(minutes: day.minutes))
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
+            guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+            let days = drag.translation.width < 0 ? 7 : -7
+            if let date = Calendar.current.date(byAdding: .day, value: days, to: store.selectedDate) { store.selectDate(date) }
+        })
+    }
+}

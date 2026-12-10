@@ -5,29 +5,60 @@ import TallyUI
 @main
 struct TallyMobileApp: App {
     @UIApplicationDelegateAdaptor(MobileAppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = MobileStore.shared
+    @State private var invite: InviteLink?
 
     var body: some Scene {
         WindowGroup {
-            if store.needsConnection {
-                ConnectWorkspaceSheet(allowDismiss: false)
-                    .environment(store)
-            } else {
-                TabView {
-                    TodayView()
-                        .tabItem { Label("Time", systemImage: "clock") }
-                    ProjectsListView()
-                        .tabItem { Label("Projects", systemImage: "folder") }
-                    MobileSettingsView()
-                        .tabItem { Label("Settings", systemImage: "gearshape") }
+            Group {
+                if store.needsConnection {
+                    ConnectView(invite: $invite)
+                } else {
+                    MainView()
+                        .sheet(item: $invite) { _ in ConnectView(invite: $invite) }
                 }
-                .tint(Color.tallyAccent)
-                .environment(store)
-                .task {
-                    await store.syncNow()
-                }
+            }
+            .environment(store)
+            .foregroundStyle(Color.tallyText)
+            .onOpenURL { invite = InviteLink($0.absoluteString) }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active { Task { await store.syncNow() } }
             }
         }
     }
 }
 
+extension InviteLink: @retroactive Identifiable {
+    public var id: String { code }
+}
+
+struct MainView: View {
+    private enum Screen { case time, projects, settings }
+
+    @Environment(MobileStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @State private var screen = Screen.time
+
+    var body: some View {
+        TabView(selection: $screen) {
+            Tab(value: .time) { TimeScreen() } label: { label("Time", .time, isSelected: screen == .time) }
+            Tab(value: .projects) { ProjectsScreen { screen = .time } } label: { label("Projects", .projects, isSelected: screen == .projects) }
+            Tab(value: .settings) { SettingsScreen() } label: { label("Settings", .settings, isSelected: screen == .settings) }
+        }
+        .tint(.tallyText)
+        .alert("Not Saved", isPresented: Binding { store.syncNotice != nil } set: { if !$0 { store.syncNotice = nil } }) {
+            Button("OK") {}
+        } message: {
+            Text(store.syncNotice ?? "")
+        }
+    }
+
+    private func label(_ title: LocalizedStringKey, _ drawing: ChalkIcon.Drawing, isSelected: Bool) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            ChalkIcon.tabImage(drawing, isSelected: isSelected, scheme: scheme)
+        }
+    }
+}

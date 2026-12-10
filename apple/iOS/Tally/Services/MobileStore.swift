@@ -61,7 +61,26 @@ final class MobileStore {
     var isSyncing = false
     var isOffline = false
     var syncNotice: String?
-    var forgottenTimerMinutes: Int = 240
+
+    /// Nothing is sent while this is off.
+    var remindsAboutLongTimers = defaults.bool(forKey: "remindsAboutLongTimers") {
+        didSet {
+            Self.defaults.set(remindsAboutLongTimers, forKey: "remindsAboutLongTimers")
+            updateReminders()
+        }
+    }
+    var reminderMinutes = defaults.object(forKey: "reminderMinutes") as? Int ?? 240 {
+        didSet {
+            Self.defaults.set(reminderMinutes, forKey: "reminderMinutes")
+            updateReminders()
+        }
+    }
+
+    /// Shared with the widget.
+    static let defaults = UserDefaults(suiteName: appGroupID) ?? .standard
+
+    private var pushToken: String?
+    private var clock: Timer?
 
     var needsConnection: Bool { workspaces.isEmpty }
 
@@ -76,6 +95,12 @@ final class MobileStore {
         self.database = db
         self.repo = WorkspaceRepository(db: db)
         reloadAll()
+        clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.now = Date()
+                self?.loadDayAndWeek()
+            }
+        }
     }
 
     func reloadAll() {
@@ -83,13 +108,15 @@ final class MobileStore {
         if let current = currentWorkspace, let updated = workspaces.first(where: { $0.id == current.id }) {
             currentWorkspace = updated
         } else {
-            currentWorkspace = workspaces.first
+            let saved = Self.defaults.string(forKey: "workspace")
+            currentWorkspace = workspaces.first { $0.id == saved } ?? workspaces.first
         }
         refreshCurrentWorkspaceData()
     }
 
     func selectWorkspace(_ ws: Workspace) {
         currentWorkspace = ws
+        Self.defaults.set(ws.id, forKey: "workspace")
         refreshCurrentWorkspaceData()
         Task { await syncNow() }
     }
@@ -105,21 +132,52 @@ final class MobileStore {
             return
         }
         clients = (try? repo.listClients(workspaceID: ws.id)) ?? []
-        projects = (try? repo.listProjects(workspaceID: ws.id)) ?? []
+        projects = (try? repo.listProjects(workspaceID: ws.id, assignedTo: ws.currentRole == .member ? ws.currentMemberID : nil)) ?? []
         tasks = (try? repo.listTasks(workspaceID: ws.id)) ?? []
         refreshDayAndWeek()
     }
 
     func refreshDayAndWeek() {
+        loadDayAndWeek()
+        WidgetCenter.shared.reloadAllTimelines()
+        scheduleLocalReminder()
+    }
+
+    private func loadDayAndWeek() {
         guard let ws = currentWorkspace else { return }
         let ymd = DateFormatting.ymd(selectedDate)
-        dayEntries = (try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd)) ?? []
-        if let wk = try? repo.weekTotals(workspaceID: ws.id, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
+        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).newestFirst
+        if let wk = try? repo.weekTotals(workspaceID: ws.id, memberID: ws.currentMemberID, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
             weekDays = wk.days
             weekTotalMinutes = wk.totalMinutes
         }
-        activeTimer = try? repo.activeTimer(workspaceID: ws.id)
-        WidgetCenter.shared.reloadAllTimelines()
+        activeTimer = try? repo.activeTimer(workspaceID: ws.id, memberID: ws.currentMemberID)
+    }
+
+    /// Weeks that were submitted or approved can't change.
+    func isWeekClosed(_ date: Date) -> Bool {
+        guard let ws = currentWorkspace else { return false }
+        let start = DateFormatting.ymd(DateFormatting.weekStart(for: date, weekStartDay: ws.weekStartDay))
+        return ((try? repo.listTimesheetWeeks(workspaceID: ws.id)) ?? []).contains {
+            $0.memberID == ws.currentMemberID && $0.weekStartDate == start && $0.status != .open
+        }
+    }
+
+    /// What to suggest for a new entry.
+    var mostRecentEntry: TimeEntryDetail? {
+        guard let ws = currentWorkspace else { return nil }
+        let monthAgo = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
+        let recent = (try? repo.entries(workspaceID: ws.id, fromDate: DateFormatting.ymd(monthAgo), toDate: DateFormatting.ymd(now), memberID: ws.currentMemberID)) ?? []
+        return recent.newestFirst.first { detail in
+            projects.contains { $0.id == detail.entry.projectID } && tasks.contains { $0.id == detail.entry.taskID }
+        }
+    }
+
+    /// Your hours so far this month, by project.
+    var monthMinutesByProject: [String: Int64] {
+        guard let ws = currentWorkspace, let month = Calendar.current.dateInterval(of: .month, for: now) else { return [:] }
+        let entries = (try? repo.entries(workspaceID: ws.id, fromDate: DateFormatting.ymd(month.start), toDate: DateFormatting.ymd(now), memberID: ws.currentMemberID)) ?? []
+        return entries.reduce(into: [:]) { $0[$1.entry.projectID, default: 0] += $1.totalMinutes(asOf: now) }
     }
 
     func toggleTimer(for detail: TimeEntryDetail) {
@@ -136,24 +194,39 @@ final class MobileStore {
                 enqueueOutbox: true
             )
         }
-        now = Date()
-        refreshCurrentWorkspaceData()
-        Task { await syncNow() }
+        refreshAfterTimeChange()
     }
 
-    func createQuickEntry(projectID: String, taskID: String, notes: String, startNow: Bool) {
+    func createEntry(projectID: String, taskID: String, notes: String, date: Date, nonBillable: Bool = false, minutes: Int64? = nil) throws {
         guard let ws = currentWorkspace else { return }
-        _ = try? repo.createEntry(
+        try repo.createEntry(
             workspace: ws,
             projectID: projectID,
             taskID: taskID,
-            entryDate: DateFormatting.ymd(selectedDate),
+            entryDate: DateFormatting.ymd(date),
             notes: notes,
-            initialMinutes: nil,
-            startImmediately: startNow,
+            nonBillable: nonBillable,
+            initialMinutes: minutes,
+            startImmediately: minutes == nil,
             source: "ios",
             now: Date()
         )
+        refreshAfterTimeChange()
+    }
+
+    func updateEntry(_ entryID: String, edit: TimeEntryEdit) throws {
+        guard let ws = currentWorkspace else { return }
+        try repo.updateEntry(workspace: ws, entryID: entryID, edit: edit)
+        refreshAfterTimeChange()
+    }
+
+    func deleteEntry(_ entryID: String) {
+        guard let ws = currentWorkspace else { return }
+        try? repo.deleteEntry(workspace: ws, entryID: entryID)
+        refreshAfterTimeChange()
+    }
+
+    private func refreshAfterTimeChange() {
         now = Date()
         refreshCurrentWorkspaceData()
         Task { await syncNow() }
@@ -205,27 +278,59 @@ final class MobileStore {
             let notices = try await coord.syncNow()
             isOffline = false
             if let first = notices.first { syncNotice = first }
-            refreshCurrentWorkspaceData()
+            now = Date()
+            reloadAll()
         } catch {
             isOffline = true
         }
     }
 
     func registerPushToken(_ tokenData: Data) {
-        let hexToken = tokenData.map { String(format: "%02x", $0) }.joined()
-        Task {
-            guard let client = apiClientForCurrentWorkspace() else { return }
-            try? await client.registerPushDevice(deviceToken: hexToken, forgottenTimerMinutes: forgottenTimerMinutes)
-        }
+        pushToken = tokenData.map { String(format: "%02x", $0) }.joined()
+        updateReminders()
+    }
+
+    private func updateReminders() {
+        scheduleLocalReminder()
+        guard let pushToken, let client = apiClientForCurrentWorkspace() else { return }
+        let minutes = remindsAboutLongTimers ? reminderMinutes : -1
+        Task { try? await client.registerPushDevice(deviceToken: pushToken, forgottenTimerMinutes: minutes) }
+    }
+
+    /// Reminds someone about the timer this iPhone knows about. When the server can send push notifications, it does this instead.
+    private func scheduleLocalReminder() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["long-timer"])
+        guard remindsAboutLongTimers, pushToken == nil, let timer = activeTimer,
+              let started = timer.runningSegment.flatMap({ DateFormatting.parseISO($0.startedAt) }) else { return }
+        let wait = started.addingTimeInterval(Double(reminderMinutes) * 60).timeIntervalSinceNow
+        guard wait > 0 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Still working on \(timer.projectName)?"
+        content.body = "Your timer has been running for \(Duration.seconds(reminderMinutes * 60).formatted(.units(allowed: [.hours], width: .wide)))."
+        content.sound = .default
+        content.categoryIdentifier = MobileAppDelegate.categoryID
+        content.userInfo = ["workspace_id": timer.entry.workspaceID]
+        center.add(UNNotificationRequest(identifier: "long-timer", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
+    }
+
+    /// Asks for permission the first time reminders are turned on.
+    func turnOnReminders() async -> Bool {
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        remindsAboutLongTimers = granted
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        return granted
     }
 
     func handleStopTimerNotificationAction(workspaceID: String) async {
-        guard let ws = workspaces.first(where: { $0.id == workspaceID }) ?? currentWorkspace,
-              let urlStr = ws.serverURL,
-              let url = URL(string: urlStr),
-              let token = MobileKeychain.loadToken(forWorkspace: ws.id) else { return }
-        let client = TallyAPIClient(baseURL: url, token: token)
-        try? await client.stopActiveTimer(workspaceID: ws.id)
+        guard let ws = workspaces.first(where: { $0.id == workspaceID }) ?? currentWorkspace else { return }
+        if let segment = (try? repo.activeTimer(workspaceID: ws.id, memberID: ws.currentMemberID))?.runningSegment {
+            try? repo.stopRunningTimer(workspace: ws, segmentID: segment.id, stoppedAt: Date())
+            refreshCurrentWorkspaceData()
+        } else if let address = ws.serverURL, let url = URL(string: address), let token = MobileKeychain.loadToken(forWorkspace: ws.id) {
+            // The timer was started on another device and hasn't reached this iPhone yet.
+            try? await TallyAPIClient(baseURL: url, token: token).stopActiveTimer(workspaceID: ws.id)
+        }
         await syncNow()
     }
 }
@@ -247,6 +352,9 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
             options: []
         )
         center.setNotificationCategories([category])
+        if MobileStore.shared.remindsAboutLongTimers {
+            application.registerForRemoteNotifications()
+        }
         return true
     }
 

@@ -1,0 +1,198 @@
+import SwiftUI
+import TallyCore
+import TallyUI
+
+private struct ProjectAndTaskPickers: View {
+    @Environment(MobileStore.self) private var store
+    @Binding var projectID: String
+    @Binding var taskID: String
+
+    var body: some View {
+        Picker("Project", selection: $projectID) {
+            ForEach(store.clients) { client in
+                let projects = store.projects.filter { $0.clientID == client.id }
+                if !projects.isEmpty {
+                    Section(client.name) { ForEach(projects) { Text($0.name).tag($0.id) } }
+                }
+            }
+        }
+        Picker("Task", selection: $taskID) {
+            ForEach(store.tasks) { Text($0.name).tag($0.id) }
+        }
+    }
+}
+
+struct NewEntryScreen: View {
+    @Environment(MobileStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var projectID = ""
+    @State private var taskID = ""
+    @State private var notes = ""
+    @State private var isBillable = true
+    @State private var isPast = false
+    @State private var date = Date()
+    @State private var duration = ""
+    @State private var errorMessage: String?
+
+    private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
+    private var canTrack: Bool { !projectID.isEmpty && !taskID.isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    if store.projects.isEmpty || store.tasks.isEmpty {
+                        Text("There are no projects yet. Add one in Tally on a Mac, or ask an admin to add you to one.")
+                    } else {
+                        Section {
+                            ProjectAndTaskPickers(projectID: $projectID, taskID: $taskID)
+                            Toggle("Billable", isOn: $isBillable).tint(.tallyAccent)
+                        }
+                        Section {
+                            TextField("Notes", text: $notes, prompt: Text("What are you working on?"), axis: .vertical)
+                        }
+                        if isPast {
+                            Section {
+                                DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                                LabeledContent("Duration") {
+                                    TextField("Duration", text: $duration, prompt: Text("1:30"))
+                                        .keyboardType(.numbersAndPunctuation)
+                                        .multilineTextAlignment(.trailing)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        if let errorMessage {
+                            Text(errorMessage).foregroundStyle(Color.tallyDanger)
+                        }
+                    }
+                }
+                .listRowBackground(Color.tallySurface)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.tallyGrouped)
+            .tint(.tallySecondary)
+            .navigationTitle("New Entry")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 10) {
+                    if isPast {
+                        WideButton("Add Entry") { save() }.disabled(!canTrack || minutes == nil)
+                    } else {
+                        WideButton("Start Timer") { save() }.disabled(!canTrack)
+                        WideButton("Add Past Time", isPrimary: false) { withAnimation { isPast = true } }.disabled(!canTrack)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+            }
+        }
+        .onAppear {
+            let recent = store.mostRecentEntry
+            projectID = recent?.entry.projectID ?? store.projects.first?.id ?? ""
+            taskID = recent?.entry.taskID ?? store.tasks.first?.id ?? ""
+            if !Calendar.current.isDateInToday(store.selectedDate) {
+                isPast = true
+                date = min(store.selectedDate, Date())
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            let day = isPast ? date : Date()
+            store.selectDate(day)
+            try store.createEntry(projectID: projectID, taskID: taskID, notes: notes, date: day, nonBillable: !isBillable, minutes: isPast ? minutes : nil)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct EditEntryScreen: View {
+    @Environment(MobileStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let detail: TimeEntryDetail
+    @State private var edit: TimeEntryEdit
+    @State private var errorMessage: String?
+
+    init(detail: TimeEntryDetail) {
+        self.detail = detail
+        _edit = State(initialValue: TimeEntryEdit(detail))
+    }
+
+    private var total: Int64 {
+        Int64((edit.spans.reduce(0) { $0 + max(0, ($1.end ?? store.now).timeIntervalSince($1.start)) } / 60).rounded())
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Group {
+                    Section {
+                        ProjectAndTaskPickers(projectID: $edit.projectID, taskID: $edit.taskID)
+                        LabeledContent("Notes") {
+                            TextField("Notes", text: $edit.notes, prompt: Text("Optional")).multilineTextAlignment(.trailing)
+                        }
+                        Toggle("Billable", isOn: Binding { !edit.nonBillable } set: { edit.nonBillable = !$0 }).tint(.tallyAccent)
+                    }
+                    ForEach($edit.spans) { $span in
+                        Section(span.id == edit.spans.first?.id ? "Time" : "") {
+                            DatePicker("Started", selection: $span.start)
+                            if let end = span.end {
+                                DatePicker("Ended", selection: Binding { end } set: { span.end = $0 })
+                            } else {
+                                LabeledContent("Ended", value: String(localized: "Running"))
+                            }
+                            if edit.spans.count > 1 {
+                                Button("Remove", role: .destructive) { edit.spans.removeAll { $0.id == span.id } }
+                            }
+                        }
+                    }
+                    Section {
+                        LabeledContent("Total") {
+                            Text(TimeMath.formatHM(minutes: total)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.tallyText)
+                        }
+                    }
+                    if let errorMessage {
+                        Text(errorMessage).foregroundStyle(Color.tallyDanger)
+                    }
+                    Section {
+                        Button("Delete Entry", role: .destructive) {
+                            store.deleteEntry(detail.id)
+                            dismiss()
+                        }
+                        .foregroundStyle(Color.tallyDanger)
+                    }
+                }
+                .listRowBackground(Color.tallySurface)
+            }
+            .listSectionSpacing(16)
+            .scrollContentBackground(.hidden)
+            .background(Color.tallyGrouped)
+            .tint(.tallySecondary)
+            .navigationTitle("Edit Entry")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", systemImage: "checkmark", action: save).tint(.tallyAccent)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            if let start = edit.spans.map(\.start).min() { edit.entryDate = DateFormatting.ymd(start) }
+            try store.updateEntry(detail.id, edit: edit)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

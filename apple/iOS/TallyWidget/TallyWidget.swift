@@ -4,138 +4,193 @@ import TallyCore
 import TallyUI
 import WidgetKit
 
+private enum Shared {
+    static let appGroup = "group.org.weisssolutions.tally"
+
+    typealias Snapshot = (repo: WorkspaceRepository, workspace: Workspace, timer: TimeEntryDetail?)
+
+    /// The workspace with a timer running, or the one last used in the app.
+    static func load() -> Snapshot? {
+        guard let url = try? TallyDatabase.defaultAppSupportURL(appGroupID: appGroup),
+              let db = try? TallyDatabase(path: url.path) else { return nil }
+        let repo = WorkspaceRepository(db: db)
+        let workspaces = (try? repo.listWorkspaces()) ?? []
+        for workspace in workspaces {
+            if let timer = try? repo.activeTimer(workspaceID: workspace.id, memberID: workspace.currentMemberID) {
+                return (repo, workspace, timer)
+            }
+        }
+        let saved = UserDefaults(suiteName: appGroup)?.string(forKey: "workspace")
+        return (workspaces.first { $0.id == saved } ?? workspaces.first).map { (repo, $0, nil) }
+    }
+}
+
 struct StopRunningTimerIntent: AppIntent {
-    static let title: LocalizedStringResource = "Stop Running Timer"
+    static let title: LocalizedStringResource = "Stop Timer"
 
     func perform() async throws -> some IntentResult {
-        if let url = try? TallyDatabase.defaultAppSupportURL(appGroupID: "group.org.weisssolutions.tally"),
-           let db = try? TallyDatabase(path: url.path) {
-            let repo = WorkspaceRepository(db: db)
-            if let ws = (try? repo.listWorkspaces())?.first,
-               let active = try? repo.activeTimer(workspaceID: ws.id),
-               let seg = active.runningSegment {
-                try? repo.stopRunningTimer(workspace: ws, segmentID: seg.id, stoppedAt: Date())
-            }
+        if let (repo, workspace, timer) = Shared.load(), let segment = timer?.runningSegment {
+            try repo.stopRunningTimer(workspace: workspace, segmentID: segment.id, stoppedAt: Date())
         }
         return .result()
     }
 }
 
 struct TallyWidgetEntry: TimelineEntry {
+    struct Timer {
+        let project: String
+        let client: String
+        let task: String
+        let minutes: Int64
+    }
+
     let date: Date
-    let clientName: String
-    let projectTaskLabel: String
-    let runningMinutes: Int64?
-    let todayMinutes: Int64
+    var workspace: String?
+    var timer: Timer?
+    var todayMinutes: Int64 = 0
+    var days: [DayTotal] = []
+
+    var weekMinutes: Int64 { days.reduce(0) { $0 + $1.minutes } }
 }
 
 struct TallyTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> TallyWidgetEntry {
-        TallyWidgetEntry(
-            date: Date(),
-            clientName: "Northstar Labs",
-            projectTaskLabel: "Brand & Web · Design",
-            runningMinutes: 102,
-            todayMinutes: 375
-        )
+        TallyWidgetEntry(date: .now, workspace: "Tally", timer: .init(project: "Brand & Web", client: "Northstar Labs", task: "Design", minutes: 72), todayMinutes: 287)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (TallyWidgetEntry) -> Void) {
-        completion(loadEntry())
+        completion(entry(at: .now, from: Shared.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TallyWidgetEntry>) -> Void) {
-        let entry = loadEntry()
-        let next = Calendar.current.date(byAdding: .minute, value: 1, to: Date()) ?? Date().addingTimeInterval(60)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let now = Date()
+        let snapshot = Shared.load()
+        guard snapshot?.timer != nil else {
+            let midnight = Calendar.current.nextDate(after: now, matching: DateComponents(hour: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600)
+            completion(Timeline(entries: [entry(at: now, from: snapshot)], policy: .after(midnight)))
+            return
+        }
+        // One entry a minute keeps a running timer current without asking the system to reload each time.
+        let minutes = (0..<60).map { entry(at: now.addingTimeInterval(Double($0) * 60), from: snapshot) }
+        completion(Timeline(entries: minutes, policy: .atEnd))
     }
 
-    private func loadEntry() -> TallyWidgetEntry {
-        let now = Date()
-        guard let url = try? TallyDatabase.defaultAppSupportURL(appGroupID: "group.org.weisssolutions.tally"),
-              let db = try? TallyDatabase(path: url.path) else {
-            return TallyWidgetEntry(date: now, clientName: "Tally", projectTaskLabel: "No timer running", runningMinutes: nil, todayMinutes: 0)
-        }
-        let repo = WorkspaceRepository(db: db)
-        guard let ws = (try? repo.listWorkspaces())?.first else {
-            return TallyWidgetEntry(date: now, clientName: "Tally", projectTaskLabel: "Connect a workspace", runningMinutes: nil, todayMinutes: 0)
-        }
-        let ymd = DateFormatting.ymd(now)
-        let todayEntries = (try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd)) ?? []
-        let todayMins = todayEntries.reduce(Int64(0)) { $0 + $1.totalMinutes(asOf: now) }
-        if let active = try? repo.activeTimer(workspaceID: ws.id) {
-            return TallyWidgetEntry(
-                date: now,
-                clientName: active.clientName,
-                projectTaskLabel: "\(active.projectName) · \(active.taskName)",
-                runningMinutes: active.totalMinutes(asOf: now),
-                todayMinutes: todayMins
-            )
-        }
-        return TallyWidgetEntry(date: now, clientName: ws.name, projectTaskLabel: "No timer running", runningMinutes: nil, todayMinutes: todayMins)
+    private func entry(at date: Date, from snapshot: Shared.Snapshot?) -> TallyWidgetEntry {
+        guard let (repo, workspace, timer) = snapshot else { return TallyWidgetEntry(date: date) }
+        let week = try? repo.weekTotals(workspaceID: workspace.id, memberID: workspace.currentMemberID, anchorDate: date, weekStartDay: workspace.weekStartDay, asOf: date)
+        let days = week?.days ?? []
+        return TallyWidgetEntry(
+            date: date,
+            workspace: workspace.name,
+            timer: timer.map { .init(project: $0.projectName, client: $0.clientName, task: $0.taskName, minutes: $0.totalMinutes(asOf: date)) },
+            todayMinutes: days.first { $0.dateString == DateFormatting.ymd(date) }?.minutes ?? 0,
+            days: days
+        )
     }
 }
 
 struct TallyWidgetView: View {
+    @Environment(\.widgetFamily) private var family
     let entry: TallyWidgetEntry
-    private let accent = Color.tallyAccent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Group {
+            if entry.workspace == nil {
+                VStack(alignment: .leading) {
+                    Text("Tally").font(.headline)
+                    Spacer()
+                    Text("Open Tally to get started.").font(.subheadline).foregroundStyle(Color.tallySecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let timer = entry.timer {
+                running(timer)
+            } else if family == .systemSmall {
+                today
+            } else {
+                week
+            }
+        }
+        .foregroundStyle(Color.tallyText)
+        .containerBackground(Color.tallyBackground, for: .widget)
+    }
+
+    private func running(_ timer: TallyWidgetEntry.Timer) -> some View {
+        let isSmall = family == .systemSmall
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.clientName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    Text(entry.projectTaskLabel)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(timer.project).font(isSmall ? .subheadline.weight(.semibold) : .headline)
+                    Text(isSmall ? timer.client : "\(timer.client) · \(timer.task)").font(.footnote).foregroundStyle(Color.tallySecondary)
                 }
-                Spacer()
-                Text("\(TimeMath.formatHM(minutes: entry.todayMinutes)) today")
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                if !isSmall {
+                    Spacer()
+                    HourMarks(minutes: entry.todayMinutes, height: 15)
+                    Text("\(TimeMath.formatHM(minutes: entry.todayMinutes)) today").font(.footnote.weight(.medium)).foregroundStyle(Color.tallySecondary)
+                }
             }
             Spacer()
-            HStack(alignment: .center) {
-                if let mins = entry.runningMinutes {
-                    Text(TimeMath.formatHM(minutes: mins))
-                        .font(.system(size: 34, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(accent)
-                    Spacer()
-                    Button(intent: StopRunningTimerIntent()) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
-                            .background(Circle().fill(accent))
+            HStack {
+                Text(TimeMath.formatHM(minutes: timer.minutes))
+                    .font(.system(size: isSmall ? 34 : 46, weight: .bold))
+                    .foregroundStyle(Color.tallyAccent)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 4)
+                Button(intent: StopRunningTimerIntent()) {
+                    TimerSymbol(isRunning: true, size: isSmall ? 40 : 52)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop Timer")
+            }
+        }
+        .lineLimit(1)
+        .monospacedDigit()
+    }
+
+    private var today: some View {
+        VStack(alignment: .leading) {
+            Text("Today").font(.subheadline.weight(.semibold))
+            Spacer()
+            HourMarks(minutes: entry.todayMinutes, height: 38)
+            Spacer()
+            Text(TimeMath.formatHM(minutes: entry.todayMinutes)).font(.system(size: 28, weight: .bold).monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var week: some View {
+        VStack {
+            HStack {
+                Text(entry.workspace ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer()
+                Text("\(TimeMath.formatHM(minutes: entry.weekMinutes)) this week").font(.footnote.weight(.medium)).foregroundStyle(Color.tallySecondary)
+            }
+            Spacer()
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(entry.days) { day in
+                    let isToday = day.dateString == DateFormatting.ymd(entry.date)
+                    VStack(spacing: 5) {
+                        HourMarks(minutes: day.minutes, height: 18)
+                        Text(TimeMath.formatHM(minutes: day.minutes))
+                            .font(.caption.weight(isToday ? .semibold : .regular))
+                            .foregroundStyle(day.minutes > 0 ? Color.tallyText : .tallyTertiary)
+                        Text(day.shortLabel.prefix(1)).font(.caption2.weight(.semibold)).foregroundStyle(Color.tallySecondary)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(TimeMath.formatHM(minutes: entry.todayMinutes))
-                        .font(.system(size: 32, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
                 }
             }
         }
-        .containerBackground(.background, for: .widget)
+        .monospacedDigit()
     }
 }
 
 @main
 struct TallyTimerWidget: Widget {
-    let kind = "TallyTimerWidget"
-
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: TallyTimelineProvider()) { entry in
+        StaticConfiguration(kind: "TallyTimerWidget", provider: TallyTimelineProvider()) { entry in
             TallyWidgetView(entry: entry)
         }
-        .configurationDisplayName("Tally Timer")
-        .description("View and stop your active timer from the Home Screen.")
+        .configurationDisplayName("Tally")
+        .description("See your timer and your week, and stop the timer from your Home Screen.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
