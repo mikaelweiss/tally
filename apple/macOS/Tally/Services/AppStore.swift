@@ -34,7 +34,7 @@ final class AppStore {
     var syncNotice: String?
 
     private var tickTimer: Timer?
-    private var sseTask: Task<Void, Never>?
+    private var listener: Task<Void, Never>?
 
     var needsOnboarding: Bool {
         workspaces.isEmpty
@@ -138,7 +138,7 @@ final class AppStore {
 
     func reloadAll() {
         reloadFromDisk()
-        restartSSEIfNeeded()
+        listenForChanges()
     }
 
     private func reloadFromDisk() {
@@ -154,7 +154,7 @@ final class AppStore {
     func selectWorkspace(_ workspace: Workspace) {
         currentWorkspace = workspace
         refreshCurrentWorkspaceData()
-        restartSSEIfNeeded()
+        listenForChanges()
         Task { await syncNow() }
     }
 
@@ -318,6 +318,12 @@ final class AppStore {
         await syncNow()
     }
 
+    /// Someone who already uses this server joins with the same account.
+    func client(joining server: URL) -> TallyAPIClient {
+        let known = workspaces.first { $0.serverURL == server.absoluteString }
+        return TallyAPIClient(baseURL: server, token: known.flatMap { KeychainStore.loadToken(forWorkspace: $0.id) })
+    }
+
     func apiClientForCurrentWorkspace() -> TallyAPIClient? {
         guard let ws = currentWorkspace,
               ws.connectionMode != .local,
@@ -347,47 +353,13 @@ final class AppStore {
         }
     }
 
-    private func restartSSEIfNeeded() {
-        sseTask?.cancel()
-        sseTask = nil
-        guard let ws = currentWorkspace,
-              ws.connectionMode != .local,
-              let urlStr = ws.serverURL,
-              let base = URL(string: urlStr),
-              let token = KeychainStore.loadToken(forWorkspace: ws.id),
-              let eventsURL = URL(string: "/api/v1/workspaces/\(ws.id)/events", relativeTo: base) else {
-            return
-        }
-
-        let wsID = ws.id
-        sseTask = Task { [weak self] in
-            var backoffSeconds: UInt64 = 2
-            while !Task.isCancelled {
-                var req = URLRequest(url: eventsURL)
-                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                req.timeoutInterval = 3600
-                do {
-                    let (bytes, response) = try await URLSession.shared.bytes(for: req)
-                    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                        try? await Task.sleep(for: .seconds(backoffSeconds))
-                        backoffSeconds = min(30, backoffSeconds * 2)
-                        continue
-                    }
-                    backoffSeconds = 2
-                    for try await line in bytes.lines {
-                        if Task.isCancelled { break }
-                        if line.hasPrefix("data: ") {
-                            await MainActor.run { [weak self] in
-                                guard let self, self.currentWorkspace?.id == wsID else { return }
-                                Task { await self.syncNow() }
-                            }
-                        }
-                    }
-                } catch {
-                    if Task.isCancelled { break }
-                    try? await Task.sleep(for: .seconds(backoffSeconds))
-                    backoffSeconds = min(30, backoffSeconds * 2)
-                }
+    private func listenForChanges() {
+        listener?.cancel()
+        listener = nil
+        guard let ws = currentWorkspace, let client = apiClientForCurrentWorkspace() else { return }
+        listener = Task { [weak self] in
+            for await _ in client.changes(workspaceID: ws.id) {
+                await self?.syncNow()
             }
         }
     }

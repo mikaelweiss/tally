@@ -74,8 +74,10 @@ struct MainWindowView: View {
                         .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
                 }
                 .badge(badge(for: tab))
+                .quietSelection(isSelected)
             }
             .scrollContentBackground(.hidden)
+            .quietSelections()
             .background(Color.tallySidebar)
             .safeAreaInset(edge: .top, spacing: 4) { workspaceMenu }
             .safeAreaInset(edge: .bottom) {
@@ -136,6 +138,13 @@ struct MainWindowView: View {
         .accessibilityLabel("Workspace")
         .accessibilityValue(store.currentWorkspace?.name ?? "")
     }
+}
+
+/// Everything a section can open. Every stack uses this one type, because macOS crashes when someone moves between sections whose paths hold different types.
+enum DetailRoute: Hashable {
+    case newInvoice
+    case invoice(Invoice.ID)
+    case week(TimesheetWeek.ID)
 }
 
 struct WorkspaceMenuItems: View {

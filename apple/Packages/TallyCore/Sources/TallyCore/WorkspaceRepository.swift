@@ -40,6 +40,8 @@ public struct DayTotal: Sendable, Equatable, Identifiable {
     public var shortLabel: String
     public var dayNumber: String
     public var minutes: Int64
+    /// Whether everything tracked this day is approved or invoiced.
+    public var isLocked = false
 }
 
 public struct ReportSummary: Sendable, Equatable {
@@ -245,8 +247,14 @@ public struct WorkspaceRepository: Sendable {
         try db.queue.write { try task.save($0) }
     }
 
+    /// Saves a cost rate, replacing one that starts on the same day.
     public func saveCostRate(_ rate: MemberCostRate) throws {
-        try db.queue.write { try rate.save($0) }
+        try db.queue.write { db in
+            try MemberCostRate
+                .filter(Column("member_id") == rate.memberID && Column("effective_from") == rate.effectiveFrom && Column("id") != rate.id)
+                .deleteAll(db)
+            try rate.save(db)
+        }
     }
 
     public func listCostRates(workspaceID: String, memberID: String) throws -> [MemberCostRate] {
@@ -346,9 +354,10 @@ public struct WorkspaceRepository: Sendable {
         for offset in 0..<7 {
             let d = cal.date(byAdding: .day, value: offset, to: start) ?? start
             let key = DateFormatting.ymd(d)
-            let mins = (byDate[key] ?? []).reduce(Int64(0)) { $0 + $1.totalMinutes(asOf: now) }
+            let tracked = byDate[key] ?? []
+            let mins = tracked.reduce(Int64(0)) { $0 + $1.totalMinutes(asOf: now) }
             total += mins
-            days.append(DayTotal(dateString: key, shortLabel: dayFmt.string(from: d), dayNumber: numFmt.string(from: d), minutes: mins))
+            days.append(DayTotal(dateString: key, shortLabel: dayFmt.string(from: d), dayNumber: numFmt.string(from: d), minutes: mins, isLocked: !tracked.isEmpty && tracked.allSatisfy(\.entry.isLocked)))
         }
         return (days, total)
     }

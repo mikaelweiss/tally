@@ -268,6 +268,21 @@ final class MobileStore {
         return TallyAPIClient(baseURL: url, token: token)
     }
 
+    /// Someone who already uses this server joins with the same account.
+    func client(joining server: URL) -> TallyAPIClient {
+        let known = workspaces.first { $0.serverURL == server.absoluteString }
+        return TallyAPIClient(baseURL: server, token: known.flatMap { MobileKeychain.loadToken(forWorkspace: $0.id) })
+    }
+
+    /// Keeps the open app current. Runs until its task is cancelled.
+    func followChanges() async {
+        await syncNow()
+        guard let ws = currentWorkspace, let client = apiClientForCurrentWorkspace() else { return }
+        for await _ in client.changes(workspaceID: ws.id) {
+            await syncNow()
+        }
+    }
+
     func syncNow() async {
         guard let ws = currentWorkspace, let client = apiClientForCurrentWorkspace() else { return }
         isSyncing = true

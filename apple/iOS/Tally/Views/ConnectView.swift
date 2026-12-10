@@ -209,7 +209,7 @@ struct ConnectView: View {
     private func join() {
         guard let link = invite else { return }
         run {
-            let joined = try await TallyAPIClient(baseURL: link.server).redeemInvite(
+            let joined = try await store.client(joining: link.server).redeemInvite(
                 code: link.code, displayName: name.trimmingCharacters(in: .whitespaces), deviceName: UIDevice.current.model
             )
             try await store.connectWorkspace(

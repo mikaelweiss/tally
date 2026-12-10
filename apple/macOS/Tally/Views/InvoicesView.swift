@@ -5,13 +5,8 @@ import TallyUI
 import WebKit
 
 struct InvoicesView: View {
-    private enum Route: Hashable {
-        case new
-        case invoice(Invoice.ID)
-    }
-
     @Environment(AppStore.self) private var store
-    @State private var path: [Route] = []
+    @State private var path: [DetailRoute] = []
     @State private var selection: Invoice.ID?
     @State private var clientID = ""
 
@@ -31,7 +26,7 @@ struct InvoicesView: View {
             Group {
                 if store.invoices.isEmpty {
                     EmptyMessage("No invoices yet", message: "Tally turns your billable time into an invoice you can send.") {
-                        PrimaryButton("New Invoice") { path = [.new] }
+                        PrimaryButton("New Invoice") { path = [.newInvoice] }
                             .disabled(store.clients.isEmpty)
                     }
                 } else {
@@ -49,19 +44,20 @@ struct InvoicesView: View {
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("New Invoice", systemImage: "plus") { path = [.new] }
+                    Button("New Invoice", systemImage: "plus") { path = [.newInvoice] }
                         .help("New Invoice")
                         .disabled(store.clients.isEmpty)
                 }
             }
-            .navigationDestination(for: Route.self) { route in
+            .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
-                case .new:
+                case .newInvoice:
                     NewInvoiceView { path = store.invoices.first.map { [.invoice($0.id)] } ?? [] }
                 case .invoice(let id):
                     if let invoice = store.invoices.first(where: { $0.id == id }) {
                         InvoiceDetailView(invoice: invoice)
                     }
+                case .week: EmptyView()
                 }
             }
         }
@@ -205,8 +201,7 @@ struct InvoiceDetailView: View {
             Button(action: action) {
                 PrimaryLabel(title).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.tallyButton)
+            .primaryButtonStyle()
         } else {
             Button(action: action) { Text(title).frame(maxWidth: .infinity) }
         }

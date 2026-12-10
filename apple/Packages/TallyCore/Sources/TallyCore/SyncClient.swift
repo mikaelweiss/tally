@@ -199,9 +199,10 @@ public struct TallyAPIClient: Sendable {
         return res.workspaces
     }
 
-    public func createWorkspace(name: String, defaultCurrency: String = "USD") async throws -> CreateWorkspaceResponse {
+    public func createWorkspace(name: String, ownerName: String, defaultCurrency: String = "USD") async throws -> CreateWorkspaceResponse {
         try await request(method: "POST", path: "/api/v1/workspaces", body: [
             "name": name,
+            "owner_name": ownerName,
             "default_currency": defaultCurrency,
         ])
     }
@@ -218,6 +219,30 @@ public struct TallyAPIClient: Sendable {
             "display_name": displayName,
             "device_name": deviceName,
         ])
+    }
+
+    /// Yields each time someone changes the workspace, and once on every connection. Reconnects until the task is cancelled.
+    public func changes(workspaceID: String) -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            let task = Task {
+                var wait = 2
+                while !Task.isCancelled {
+                    var request = URLRequest(url: baseURL.appending(path: "api/v1/workspaces/\(workspaceID)/events"))
+                    request.setValue("Bearer \(token ?? "")", forHTTPHeaderField: "Authorization")
+                    request.timeoutInterval = 3600
+                    if let (bytes, response) = try? await session.bytes(for: request), (response as? HTTPURLResponse)?.statusCode == 200 {
+                        wait = 2
+                        do {
+                            for try await line in bytes.lines where line.hasPrefix("data: ") { continuation.yield() }
+                        } catch {}
+                    }
+                    try? await Task.sleep(for: .seconds(wait))
+                    wait = min(30, wait * 2)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     public func syncPull(workspaceID: String, since: Int64) async throws -> SyncPullResponse {
@@ -423,7 +448,7 @@ private struct DynamicCodingKey: CodingKey {
     init?(intValue: Int) { nil }
 }
 
-/// Coordinates the single pull path, FIFO outbox draining, and SSE wake-up listener.
+/// Coordinates the single pull path and FIFO outbox draining.
 public actor SyncCoordinator {
     private let db: TallyDatabase
     private let client: TallyAPIClient

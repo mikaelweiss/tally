@@ -19,6 +19,8 @@ struct TimeScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var sheet: EntrySheet?
     @State private var isConnecting = false
+    @State private var explainedLock: TimeLock?
+    @State private var deleting: TimeEntryDetail?
     @State private var noInvite: InviteLink?
 
     private var title: String {
@@ -93,23 +95,21 @@ struct TimeScreen: View {
                 }
             }
             .sheet(isPresented: $isConnecting) { ConnectView(invite: $noInvite) }
+            .confirmDelete($deleting) { store.deleteEntry($0.id) }
+            .alert(explainedLock?.title ?? "", isPresented: Binding { explainedLock != nil } set: { if !$0 { explainedLock = nil } }, presenting: explainedLock) { _ in
+                Button("OK") {}
+            } message: { lock in
+                Text(lock.explanation(isAdmin: store.currentWorkspace?.currentRole == .admin))
+            }
         }
     }
 
     private func row(_ detail: TimeEntryDetail, isClosed: Bool) -> some View {
-        let isLocked = detail.entry.isLocked || isClosed
+        let lock = detail.entry.lock ?? (isClosed ? .approved : nil)
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(detail.projectName).font(.headline)
-                    if isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.caption)
-                            .foregroundStyle(Color.tallyTertiary)
-                            .accessibilityLabel("Locked")
-                    }
-                }
-                Text("\(detail.clientName) · \(detail.taskName)")
+                Text(detail.projectName).font(.headline)
+                Text([detail.clientName, detail.taskName, lock?.label].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(Color.tallySecondary)
             }
@@ -117,16 +117,21 @@ struct TimeScreen: View {
             Spacer(minLength: 0)
             Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now)))
                 .font(.body.weight(.medium).monospacedDigit())
-            TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
-                .disabled(isLocked)
-                .opacity(isLocked ? 0.4 : 1)
+                .foregroundStyle(lock == nil ? Color.tallyText : .tallySecondary)
+            if lock == nil {
+                TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
+            } else {
+                LockSymbol(size: 40)
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .onTapGesture { if !isLocked { sheet = .edit(detail) } }
+        .onTapGesture {
+            if let lock { explainedLock = lock } else { sheet = .edit(detail) }
+        }
         .swipeActions {
-            if !isLocked {
-                Button("Delete", systemImage: "trash", role: .destructive) { store.deleteEntry(detail.id) }
+            if lock == nil {
+                Button("Delete", systemImage: "trash") { deleting = detail }.tint(.red)
             }
         }
     }
@@ -188,12 +193,17 @@ private struct WeekStrip: View {
                     if let date = DateFormatting.parseYMD(day.dateString) { store.selectDate(date) }
                 } label: {
                     VStack(spacing: 7) {
-                        Text(day.shortLabel.prefix(1))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
-                        HourMarks(minutes: day.minutes, height: 14)
-                            .foregroundStyle(isSelected ? Color.tallyText : .tallyTertiary)
-                            .minimumScaleFactor(0.5)
+                        HStack(spacing: 3) {
+                            Text(day.shortLabel.prefix(1)).font(.caption.weight(.semibold))
+                            if day.isLocked { Image(systemName: "lock.fill").font(.system(size: 8)) }
+                        }
+                        .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
+                        ViewThatFits(in: .horizontal) {
+                            HourMarks(minutes: day.minutes, height: 17)
+                            HourMarks(minutes: day.minutes, height: 12)
+                        }
+                        .foregroundStyle(Color.tallyText)
+                        .frame(height: 17)
                         Text(TimeMath.formatHM(minutes: day.minutes))
                             .font(.footnote.weight(isSelected ? .semibold : .regular).monospacedDigit())
                             .foregroundStyle(day.minutes > 0 ? Color.tallyText : isSelected ? .tallySecondary : .tallyTertiary)
@@ -208,7 +218,7 @@ private struct WeekStrip: View {
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(day.shortLabel) \(day.dayNumber)")
-                .accessibilityValue(TimeMath.formatHM(minutes: day.minutes))
+                .accessibilityValue(day.isLocked ? "\(TimeMath.formatHM(minutes: day.minutes)), locked" : TimeMath.formatHM(minutes: day.minutes))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
         }

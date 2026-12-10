@@ -10,7 +10,7 @@ struct TeamView: View {
     @Environment(AppStore.self) private var store
     @State private var tab = Tab.people
     @State private var selection: WorkspaceMember.ID?
-    @State private var reviewing: [TimesheetWeek.ID] = []
+    @State private var path: [DetailRoute] = []
     @State private var isInviting = false
     @State private var changes = ChangeRunner()
 
@@ -24,7 +24,7 @@ struct TeamView: View {
                 }
                 .navigationTitle("Team")
             } else {
-                NavigationStack(path: $reviewing) {
+                NavigationStack(path: $path) {
                     Group {
                         if tab == .people {
                             HStack(spacing: 0) {
@@ -56,9 +56,9 @@ struct TeamView: View {
                                 .disabled(store.isOffline)
                         }
                     }
-                    .navigationDestination(for: TimesheetWeek.ID.self) { id in
-                        if let week = store.timesheetWeeks.first(where: { $0.id == id }) {
-                            ReviewWeekView(week: week) { reviewing = [] }
+                    .navigationDestination(for: DetailRoute.self) { route in
+                        if case .week(let id) = route, let week = store.timesheetWeeks.first(where: { $0.id == id }) {
+                            ReviewWeekView(week: week) { path = [] }
                         }
                     }
                 }
@@ -82,9 +82,12 @@ struct TeamView: View {
             }
             .padding(.vertical, 5)
             .listRowSeparator(.hidden)
+            .quietSelection(member.id == selection)
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .quietSelections()
+        .rowHeight(50)
         .frame(width: 236)
     }
 
@@ -104,6 +107,7 @@ struct TeamView: View {
                 }
             }
             .listStyle(.inset)
+            .rowHeight(64)
             .scrollContentBackground(.hidden)
         }
     }
@@ -120,7 +124,7 @@ struct TeamView: View {
             Spacer()
             Text(TimeMath.formatHM(minutes: store.minutes(in: week)))
                 .font(.system(size: 16, weight: .semibold).monospacedDigit())
-            Button(action) { reviewing = [week.id] }
+            Button(action) { path = [.week(week.id)] }
         }
         .padding(.vertical, 10)
     }
@@ -186,6 +190,9 @@ private struct MemberDetail: View {
             .padding(.top, 4)
             Form {
                 Section {
+                    SavingField(title: "Name", value: member.displayName) { text in
+                        if !text.isEmpty { save { $0.displayName = text } }
+                    }
                     Picker("Role", selection: Binding { member.role } set: { role in save { $0.role = role } }) {
                         Text("Admin").tag(MemberRole.admin)
                         Text("Member").tag(MemberRole.member)
@@ -195,12 +202,26 @@ private struct MemberDetail: View {
                 } footer: {
                     Text("Members see only their own time and the projects they’re on. They never see rates or invoices.").foregroundStyle(Color.tallySecondary)
                 }
-                Section("Cost") {
-                    ForEach(Array(rates.enumerated()), id: \.element.id) { index, rate in
-                        LabeledContent(period(index, in: rates), value: "\(DateFormatting.formatCurrency(cents: rate.rateCents, currency: store.currency)) an hour")
-                            .monospacedDigit()
+                Section {
+                    if rates.isEmpty {
+                        SavingMoneyField(title: "Cost rate", cents: 0, currency: store.currency) { saveCost($0, from: MemberCostRate.always) }
                     }
-                    Button("Add New Rate…") { isAddingRate = true }
+                    ForEach(Array(rates.enumerated()), id: \.element.id) { index, rate in
+                        SavingMoneyField(title: period(index, in: rates), cents: rate.rateCents, currency: store.currency) { saveCost($0, from: rate.effectiveFrom) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Cost")
+                        Spacer()
+                        if !rates.isEmpty {
+                            Button("Add Cost Rate", systemImage: "plus") { isAddingRate = true }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Add a rate that starts on another date")
+                        }
+                    }
+                } footer: {
+                    Text("What you pay for an hour of their time. Reports use it to work out your profit.").foregroundStyle(Color.tallySecondary)
                 }
                 Section("Projects") {
                     if member.role == .admin {
@@ -224,13 +245,18 @@ private struct MemberDetail: View {
         }
     }
 
+    private func saveCost(_ cents: Int64, from date: String) {
+        changes.run(store, { try await $0.addCostRate(memberID: member.id, cents: cents, from: date) })
+    }
+
     private func period(_ index: Int, in rates: [MemberCostRate]) -> String {
+        let isFirst = rates[index].effectiveFrom <= MemberCostRate.always
         let start = DateFormatting.long(rates[index].effectiveFrom)
         guard index > 0, let next = DateFormatting.parseYMD(rates[index - 1].effectiveFrom),
-              let end = Calendar.current.date(byAdding: .day, value: -1, to: next) else {
-            return "Since \(start)"
+              let end = Calendar.current.date(byAdding: .day, value: -1, to: next).map({ DateFormatting.long(DateFormatting.ymd($0)) }) else {
+            return isFirst ? String(localized: "Cost rate") : String(localized: "Since \(start)")
         }
-        return "\(start) to \(DateFormatting.long(DateFormatting.ymd(end)))"
+        return isFirst ? String(localized: "Until \(end)") : String(localized: "\(start) to \(end)")
     }
 }
 
@@ -368,7 +394,7 @@ struct ReviewWeekView: View {
                         Text(TimeMath.formatHM(minutes: minutes))
                             .font(.system(size: 17, weight: minutes > 0 ? .semibold : .regular).monospacedDigit())
                             .foregroundStyle(minutes > 0 ? Color.tallyText : .tallyTertiary)
-                        HourMarks(minutes: minutes).foregroundStyle(Color.tallyTertiary)
+                        HourMarks(minutes: minutes).foregroundStyle(Color.tallyText)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 10)
@@ -392,6 +418,7 @@ struct ReviewWeekView: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            .fadeBottom()
             HStack(spacing: 8) {
                 if week.status == .approved {
                     Text("This week is approved, so its time can’t be changed.").foregroundStyle(Color.tallySecondary)

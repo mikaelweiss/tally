@@ -57,7 +57,7 @@ public struct HourMarks: View {
     private let height: CGFloat
     private let tint: Color
 
-    public init(minutes: Int64, height: CGFloat = 13, tint: Color = .tallyAccent) {
+    public init(minutes: Int64, height: CGFloat = 20, tint: Color = .tallyAccent) {
         self.minutes = minutes
         self.height = height
         self.tint = tint
@@ -109,8 +109,7 @@ private struct MarkGroupView: View {
         ZStack(alignment: .topLeading) {
             ForEach(1...group.count, id: \.self) { index in
                 let drawn = index == group.count ? max(0.12, group.lastFraction) : 1
-                ChalkImage("mark-\(index)")
-                    .frame(width: 52 * scale, height: height)
+                mark(index)
                     .mask(alignment: index == 5 ? .leading : .bottom) {
                         Rectangle().frame(
                             width: index == 5 ? 52 * scale * drawn : nil,
@@ -122,6 +121,15 @@ private struct MarkGroupView: View {
         }
         .offset(x: -5.5 * scale)
         .frame(width: inkWidth * scale, height: height, alignment: .topLeading)
+    }
+
+    /// Small marks are drawn twice, slightly apart, because the chalk texture gets too thin to see.
+    private func mark(_ index: Int) -> some View {
+        let image = ChalkImage("mark-\(index)").frame(width: 52 * scale, height: height)
+        return ZStack {
+            image
+            if height < 30 { image.offset(x: index == 5 ? 0 : 0.5, y: index == 5 ? 0.5 : 0) }
+        }
     }
 }
 

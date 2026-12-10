@@ -22,8 +22,8 @@ struct TallyMobileApp: App {
             .environment(store)
             .foregroundStyle(Color.tallyText)
             .onOpenURL { invite = InviteLink($0.absoluteString) }
-            .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { Task { await store.syncNow() } }
+            .task(id: scenePhase == .active ? store.currentWorkspace?.id : nil) {
+                if scenePhase == .active { await store.followChanges() }
             }
         }
     }

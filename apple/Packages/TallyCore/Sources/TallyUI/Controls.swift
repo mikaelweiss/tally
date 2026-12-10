@@ -22,6 +22,23 @@ public struct TimerButton: View {
     }
 }
 
+/// Takes the place of the timer button on time that can't change.
+public struct LockSymbol: View {
+    private let size: CGFloat
+
+    public init(size: CGFloat = 28) {
+        self.size = size
+    }
+
+    public var body: some View {
+        Image(systemName: "lock.fill")
+            .font(.system(size: size * 0.46, weight: .medium))
+            .foregroundStyle(Color.tallySecondary)
+            .frame(width: size, height: size)
+            .accessibilityLabel("Locked")
+    }
+}
+
 public struct TimerSymbol: View {
     private let isRunning: Bool
     private let size: CGFloat

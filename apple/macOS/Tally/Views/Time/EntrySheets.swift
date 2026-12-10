@@ -40,6 +40,7 @@ struct FormSheet<Fields: View, Leading: View>: View {
     var isWorking = false
     var errorMessage: String?
     let perform: () -> Void
+    var above: AnyView?
     @ViewBuilder let fields: Fields
     @ViewBuilder let leading: Leading
 
@@ -50,6 +51,12 @@ struct FormSheet<Fields: View, Leading: View>: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 22)
                 .accessibilityAddTraits(.isHeader)
+            if let above {
+                above
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+                    .padding(.bottom, -4)
+            }
             Form { fields }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
@@ -83,9 +90,9 @@ struct FormSheet<Fields: View, Leading: View>: View {
 extension FormSheet where Leading == EmptyView {
     init(
         title: LocalizedStringKey, action: LocalizedStringKey, isReady: Bool = true, isWorking: Bool = false,
-        errorMessage: String? = nil, perform: @escaping () -> Void, @ViewBuilder fields: () -> Fields
+        errorMessage: String? = nil, perform: @escaping () -> Void, above: AnyView? = nil, @ViewBuilder fields: () -> Fields
     ) {
-        self.init(title: title, action: action, isReady: isReady, isWorking: isWorking, errorMessage: errorMessage, perform: perform, fields: fields) { EmptyView() }
+        self.init(title: title, action: action, isReady: isReady, isWorking: isWorking, errorMessage: errorMessage, perform: perform, above: above, fields: fields) { EmptyView() }
     }
 }
 
@@ -109,17 +116,14 @@ struct NewEntrySheet: View {
         FormSheet(
             title: "New Entry", action: mode == .timer ? "Start Timer" : "Add Entry",
             isReady: !projectID.isEmpty && !taskID.isEmpty && (mode == .timer || minutes != nil),
-            errorMessage: errorMessage, perform: save
+            errorMessage: errorMessage, perform: save,
+            above: store.projects.isEmpty || store.tasks.isEmpty ? nil : AnyView(
+                ChoiceBar(title: "Type", selection: $mode, choices: [(.timer, "Start Timer"), (.past, "Add Past Time")])
+            )
         ) {
             if store.projects.isEmpty || store.tasks.isEmpty {
                 Text(store.isAdmin ? "Add a client and project first, in Projects." : "Ask an admin to add you to a project.")
             } else {
-                Picker("Type", selection: $mode) {
-                    Text("Start Timer").tag(Mode.timer)
-                    Text("Add Past Time").tag(Mode.past)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
                 ProjectPicker(selection: $projectID)
                 TaskPicker(selection: $taskID)
                 TextField("Notes", text: $notes, prompt: Text("Optional"))
@@ -162,6 +166,7 @@ struct EditEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     let detail: TimeEntryDetail
     @State private var edit: TimeEntryEdit
+    @State private var deleting: TimeEntryDetail?
     @State private var errorMessage: String?
 
     init(detail: TimeEntryDetail) {
@@ -182,23 +187,31 @@ struct EditEntrySheet: View {
                 Toggle("Billable", isOn: Binding { !edit.nonBillable } set: { edit.nonBillable = !$0 })
                 DatePicker("Date", selection: day, displayedComponents: .date)
             }
-            Section("Time") {
+            Section {
                 ForEach($edit.spans) { $span in
                     SpanRow(span: $span, now: store.now) {
                         edit.spans.removeAll { $0.id == span.id }
                     }
                 }
-                LabeledContent {
+                LabeledContent("Total") {
                     Text(TimeMath.formatHM(minutes: total)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.tallyText)
-                } label: {
-                    Button("Add Time", action: addSpan)
+                }
+            } header: {
+                HStack {
+                    Text("Time")
+                    Spacer()
+                    Button("Add Time", systemImage: "plus", action: addSpan)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Add Time")
                 }
             }
         } leading: {
-            Button("Delete", role: .destructive) {
-                store.deleteEntry(detail.id)
-                dismiss()
-            }
+            Button("Delete…", role: .destructive) { deleting = detail }
+                .confirmDelete($deleting) {
+                    store.deleteEntry($0.id)
+                    dismiss()
+                }
         }
     }
 

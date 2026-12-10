@@ -90,6 +90,7 @@ public struct WorkspaceCatalog: Sendable {
 
     public func save(_ member: WorkspaceMember) async throws {
         struct Body: Encodable {
+            let display_name: String
             let role: MemberRole
             let default_billable_rate_cents: Int64
             let active: Bool
@@ -101,7 +102,7 @@ public struct WorkspaceCatalog: Sendable {
             },
             remote: {
                 try await $0.send("PATCH", "\(root)/members/\(member.id)", body: Body(
-                    role: member.role, default_billable_rate_cents: member.defaultBillableRateCents, active: member.active
+                    display_name: member.displayName, role: member.role, default_billable_rate_cents: member.defaultBillableRateCents, active: member.active
                 ))
             }
         )

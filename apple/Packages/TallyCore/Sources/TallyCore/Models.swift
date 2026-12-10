@@ -57,6 +57,39 @@ public enum GroupingMode: String, Codable, Sendable, CaseIterable {
     }
 }
 
+public enum TimeLock: Sendable {
+    case approved
+    case invoiced
+
+    public var label: String {
+        switch self {
+        case .approved: String(localized: "Approved")
+        case .invoiced: String(localized: "Invoiced")
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .approved: String(localized: "This Time Is Approved")
+        case .invoiced: String(localized: "This Time Is Invoiced")
+        }
+    }
+
+    public func explanation(isAdmin: Bool, invoiceNumber: String? = nil) -> String {
+        switch (self, isAdmin) {
+        case (.approved, true): String(localized: "To change it, withdraw the approval in Team on a Mac.")
+        case (.approved, false): String(localized: "To change it, ask an admin to withdraw the approval.")
+        case (.invoiced, true):
+            if let invoiceNumber {
+                String(localized: "It’s on invoice \(invoiceNumber). To change it, void the invoice.")
+            } else {
+                String(localized: "It’s on an invoice. To change it, void the invoice on a Mac.")
+            }
+        case (.invoiced, false): String(localized: "It’s on an invoice, so it can’t be changed.")
+        }
+    }
+}
+
 public enum LockedReason: String, Codable, Sendable {
     case none
     case approved
@@ -237,6 +270,9 @@ public struct WorkspaceMember: Codable, Sendable, Equatable, Identifiable, Fetch
 }
 
 public struct MemberCostRate: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    /// The start date of a rate that applies to all time.
+    public static let always = "2000-01-01"
+
     public static let databaseTableName = "member_cost_rates"
 
     public var id: String
@@ -520,8 +556,12 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
     public var syncSeq: Int64
     public var deletedAt: String?
 
-    public var isLocked: Bool {
-        lockedReason != .none || invoiceID != nil
+    public var isLocked: Bool { lock != nil }
+
+    /// Why this time can't change.
+    public var lock: TimeLock? {
+        if invoiceID != nil || lockedReason == .invoiced { return .invoiced }
+        return lockedReason == .none ? nil : .approved
     }
 
     public init(

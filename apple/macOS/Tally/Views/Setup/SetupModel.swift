@@ -207,7 +207,7 @@ final class SetupModel {
             case .thisMac:
                 try self.store.completeLocalOnboarding(ownerName: name, workspaceName: business, clientName: client, projectName: project, hourlyRateCents: rate)
             case .cloud(let server, let token):
-                let created = try await TallyAPIClient(baseURL: server, token: token).createWorkspace(name: business)
+                let created = try await TallyAPIClient(baseURL: server, token: token).createWorkspace(name: business, ownerName: name)
                 try await self.store.connectRemoteWorkspace(
                     id: created.id, name: business, mode: .cloud, serverURL: server.absoluteString,
                     memberID: created.memberID, role: created.role, token: token
@@ -231,7 +231,7 @@ final class SetupModel {
             return
         }
         run {
-            let joined = try await TallyAPIClient(baseURL: invite.server).redeemInvite(
+            let joined = try await self.store.client(joining: invite.server).redeemInvite(
                 code: invite.code, displayName: self.yourName, deviceName: Host.current().localizedName ?? "Mac"
             )
             try await self.store.connectRemoteWorkspace(

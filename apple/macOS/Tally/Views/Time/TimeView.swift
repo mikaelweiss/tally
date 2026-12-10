@@ -23,6 +23,8 @@ struct TimeView: View {
     @State private var selection: TimeEntryDetail.ID?
     @State private var errorMessage: String?
     @State private var isSubmitting = false
+    @State private var lockedEntry: TimeEntryDetail?
+    @State private var deleting: TimeEntryDetail?
 
     private var isWeekClosed: Bool { store.selectedTimesheet?.status == .approved }
 
@@ -112,28 +114,39 @@ struct TimeView: View {
     private var entryList: some View {
         List(store.dayEntries, selection: $selection) { detail in
             let isRunning = detail.runningSegment != nil
-            EntryRow(detail: detail, isClosed: isWeekClosed)
+            EntryRow(detail: detail, lock: detail.entry.lock ?? (isWeekClosed ? .approved : nil))
                 .listRowSeparator(isRunning ? .hidden : .automatic)
-                .listRowBackground(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isRunning ? Color.tallyRunning : .clear)
-                        .padding(.horizontal, 10)
-                )
+                .quietSelection(detail.id == selection, otherwise: isRunning ? .tallyRunning : .clear, radius: 12)
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .quietSelections()
+        .rowHeight(59)
+        .fadeBottom()
         .contextMenu(forSelectionType: TimeEntryDetail.ID.self) { ids in
             if let detail = editable(ids) {
                 Button("Edit…") { sheet = .edit(detail) }
-                Button("Delete", role: .destructive) { store.deleteEntry(detail.id) }
+                Button("Delete…", role: .destructive) { deleting = detail }
             }
         } primaryAction: { ids in
-            if let detail = editable(ids) { sheet = .edit(detail) }
+            if let detail = editable(ids) {
+                sheet = .edit(detail)
+            } else {
+                lockedEntry = store.dayEntries.first { ids.contains($0.id) }
+            }
+        }
+        .alert(lockedEntry.map(lock)?.title ?? "", isPresented: Binding { lockedEntry != nil } set: { if !$0 { lockedEntry = nil } }, presenting: lockedEntry) { _ in
+            Button("OK") {}
+        } message: { detail in
+            Text(lock(detail).explanation(isAdmin: store.isAdmin, invoiceNumber: store.invoices.first { $0.id == detail.entry.invoiceID }?.invoiceNumber))
         }
         .onDeleteCommand {
-            if let selection, let detail = editable([selection]) { store.deleteEntry(detail.id) }
+            if let selection, let detail = editable([selection]) { deleting = detail }
         }
+        .confirmDelete($deleting) { store.deleteEntry($0.id) }
     }
+
+    private func lock(_ detail: TimeEntryDetail) -> TimeLock { detail.entry.lock ?? .approved }
 
     private func editable(_ ids: Set<TimeEntryDetail.ID>) -> TimeEntryDetail? {
         guard !isWeekClosed, let id = ids.first else { return nil }
@@ -260,13 +273,17 @@ private struct DayCell: View {
                         .fontWeight(isSelected ? .semibold : .medium)
                         .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
                     Text(day.dayNumber).foregroundStyle(Color.tallySecondary)
+                    Spacer(minLength: 0)
+                    if day.isLocked {
+                        Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Color.tallySecondary)
+                    }
                 }
                 .font(.system(size: 12))
                 Text(TimeMath.formatHM(minutes: day.minutes))
                     .font(.system(size: 17, weight: day.minutes > 0 ? .semibold : .regular).monospacedDigit())
                     .foregroundStyle(day.minutes > 0 ? Color.tallyText : isSelected ? .tallySecondary : .tallyTertiary)
                 HourMarks(minutes: day.minutes)
-                    .foregroundStyle(isSelected ? Color.tallyText : .tallyTertiary)
+                    .foregroundStyle(Color.tallyText)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
@@ -277,7 +294,7 @@ private struct DayCell: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(day.shortLabel) \(day.dayNumber)")
-        .accessibilityValue(TimeMath.formatHM(minutes: day.minutes))
+        .accessibilityValue(day.isLocked ? "\(TimeMath.formatHM(minutes: day.minutes)), locked" : TimeMath.formatHM(minutes: day.minutes))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -285,9 +302,8 @@ private struct DayCell: View {
 private struct EntryRow: View {
     @Environment(AppStore.self) private var store
     let detail: TimeEntryDetail
-    let isClosed: Bool
+    let lock: TimeLock?
 
-    private var isLocked: Bool { detail.entry.isLocked || isClosed }
     private var isRunning: Bool { detail.runningSegment != nil }
 
     var body: some View {
@@ -296,11 +312,13 @@ private struct EntryRow: View {
                 HStack(spacing: 7) {
                     Text(detail.projectName).fontWeight(.semibold)
                     Text(detail.clientName).foregroundStyle(Color.tallySecondary)
-                    if isLocked {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Color.tallyTertiary)
-                            .accessibilityLabel("Locked")
+                    if let lock {
+                        Text(lock.label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.tallySecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.tallyFill, in: Capsule())
                     }
                 }
                 .font(.system(size: 14))
@@ -318,11 +336,13 @@ private struct EntryRow: View {
             }
             Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now)))
                 .font(.system(size: 17, weight: .semibold).monospacedDigit())
-                .foregroundStyle(isRunning ? Color.tallyAccent : .tallyText)
+                .foregroundStyle(isRunning ? Color.tallyAccent : lock == nil ? .tallyText : .tallySecondary)
                 .frame(minWidth: 52, alignment: .trailing)
-            TimerButton(isRunning: isRunning) { store.toggleTimer(for: detail) }
-                .disabled(isLocked)
-                .opacity(isLocked ? 0.4 : 1)
+            if let lock {
+                LockSymbol().help(lock.label)
+            } else {
+                TimerButton(isRunning: isRunning) { store.toggleTimer(for: detail) }
+            }
         }
         .foregroundStyle(Color.tallyText)
         .padding(.vertical, 8)
@@ -396,7 +416,7 @@ private struct WeekGrid: View {
             Text("Day total").frame(maxWidth: .infinity, alignment: .leading)
             ForEach(store.weekDays) { day in
                 VStack(alignment: .trailing, spacing: 6) {
-                    HourMarks(minutes: day.minutes, height: 12)
+                    HourMarks(minutes: day.minutes, height: 18)
                     hours(day.minutes)
                 }
             }

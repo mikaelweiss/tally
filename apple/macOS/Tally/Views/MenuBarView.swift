@@ -152,6 +152,7 @@ struct MenuBarView: View {
                 .padding(.bottom, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .fadeBottom(20)
             .frame(maxHeight: 330)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -163,7 +164,7 @@ struct MenuBarView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(detail.projectName)
                     .font(.system(size: 13, weight: .semibold))
-                Text("\(detail.clientName) · \(detail.taskName)")
+                Text([detail.clientName, detail.taskName, detail.entry.lock?.label].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12))
                     .foregroundStyle(Color.tallySecondary)
             }
@@ -172,9 +173,11 @@ struct MenuBarView: View {
             Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now)))
                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
                 .foregroundStyle(isRunning ? Color.tallyAccent : .tallyText)
-            TimerButton(isRunning: isRunning) { store.toggleTimer(for: detail) }
-                .disabled(detail.entry.isLocked)
-                .opacity(detail.entry.isLocked ? 0.4 : 1)
+            if detail.entry.isLocked {
+                LockSymbol()
+            } else {
+                TimerButton(isRunning: isRunning) { store.toggleTimer(for: detail) }
+            }
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)
@@ -186,7 +189,7 @@ struct MenuBarView: View {
         let today = store.dayEntries.reduce(Int64(0)) { $0 + $1.totalMinutes(asOf: store.now) }
         let isToday = Calendar.current.isDateInToday(store.selectedDate)
         return HStack(spacing: 8) {
-            HourMarks(minutes: today)
+            HourMarks(minutes: today, height: 17).foregroundStyle(Color.tallyText)
             Text(isToday ? "\(TimeMath.formatHM(minutes: today)) today" : "\(TimeMath.formatHM(minutes: today)) that day")
             Spacer()
             Text("\(TimeMath.formatHM(minutes: store.weekTotalMinutes)) this week")
@@ -303,8 +306,7 @@ struct IdlePromptView: View {
                     Button { monitor.resolve(.removeAndContinue) } label: {
                         PrimaryLabel("Remove \(away)").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.tallyButton)
+                    .primaryButtonStyle()
                     Button { monitor.resolve(.removeAndStop) } label: {
                         Text("Remove \(away) and Stop").frame(maxWidth: .infinity)
                     }

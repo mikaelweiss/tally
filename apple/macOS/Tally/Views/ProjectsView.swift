@@ -3,7 +3,7 @@ import TallyCore
 import TallyUI
 
 struct ProjectsView: View {
-    enum Tab { case projects, tasks }
+    enum Tab { case projects, tasks, archived }
 
     enum Selection: Hashable {
         case client(Client.ID)
@@ -19,12 +19,15 @@ struct ProjectsView: View {
     @State private var tab = Tab.projects
     @State private var selection: Selection?
     @State private var selectedTask: TaskItem.ID?
+    @State private var archivingTask: TaskItem?
     @State private var sheet: NewSheet?
     @State private var changes = ChangeRunner()
 
     var body: some View {
         Group {
-            if tab == .tasks {
+            if tab == .archived {
+                ArchivedList(changes: changes)
+            } else if tab == .tasks {
                 tasks
             } else if store.clients.isEmpty {
                 EmptyMessage("Add your first client", message: "Projects belong to a client. Add the client first, then what you’re doing for them.") {
@@ -44,6 +47,7 @@ struct ProjectsView: View {
                 Picker("View", selection: $tab) {
                     Text("Projects").tag(Tab.projects)
                     Text("Tasks").tag(Tab.tasks)
+                    Text("Archived").tag(Tab.archived)
                 }
                 .pickerStyle(.segmented)
             }
@@ -85,15 +89,18 @@ struct ProjectsView: View {
                     .foregroundStyle(Color.tallySecondary)
                     .tag(Selection.client(client.id))
                     .listRowSeparator(.hidden)
+                    .quietSelection(selection == .client(client.id))
                 ForEach(store.projects.filter { $0.clientID == client.id }) { project in
                     Text(project.name)
                         .tag(Selection.project(project.id))
                         .listRowSeparator(.hidden)
+                        .quietSelection(selection == .project(project.id))
                 }
             }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .quietSelections()
         .frame(width: 236)
     }
 
@@ -143,8 +150,11 @@ struct ProjectsView: View {
         }
         .contextMenu(forSelectionType: TaskItem.ID.self) { ids in
             if let task = store.tasks.first(where: { ids.contains($0.id) }) {
-                Button("Archive") { save(task) { $0.archived = true } }
+                Button("Archive…") { archivingTask = task }
             }
+        }
+        .confirmArchive(archivingTask?.name ?? "", isPresented: Binding { archivingTask != nil } set: { if !$0 { archivingTask = nil } }) { [archivingTask] in
+            if let archivingTask { save(archivingTask) { $0.archived = true } }
         }
     }
 
@@ -152,6 +162,76 @@ struct ProjectsView: View {
         var new = task
         edit(&new)
         changes.run(store, { try await $0.save(new) })
+    }
+}
+
+private struct ArchivedList: View {
+    @Environment(AppStore.self) private var store
+    let changes: ChangeRunner
+
+    var body: some View {
+        let id = store.currentWorkspace?.id ?? ""
+        let allClients = (try? store.repo.listClients(workspaceID: id, includeArchived: true)) ?? []
+        let clients = allClients.filter(\.archived)
+        let projects = ((try? store.repo.listProjects(workspaceID: id, includeArchived: true)) ?? []).filter(\.archived)
+        let tasks = ((try? store.repo.listTasks(workspaceID: id, includeArchived: true)) ?? []).filter(\.archived)
+        if clients.isEmpty, projects.isEmpty, tasks.isEmpty {
+            EmptyMessage("Nothing archived", message: "Clients, projects, and tasks you archive appear here, so you can restore them.")
+        } else {
+            List {
+                if !projects.isEmpty {
+                    Section("Projects") {
+                        ForEach(projects) { project in
+                            let client = allClients.first { $0.id == project.clientID }
+                            row(project.name, detail: client?.name) { catalog in
+                                if var client, client.archived {
+                                    client.archived = false
+                                    try await catalog.save(client)
+                                }
+                                var restored = project
+                                restored.archived = false
+                                try await catalog.save(restored)
+                            }
+                        }
+                    }
+                }
+                if !clients.isEmpty {
+                    Section("Clients") {
+                        ForEach(clients) { client in
+                            row(client.name) { catalog in
+                                var restored = client
+                                restored.archived = false
+                                try await catalog.save(restored)
+                            }
+                        }
+                    }
+                }
+                if !tasks.isEmpty {
+                    Section("Tasks") {
+                        ForEach(tasks) { task in
+                            row(task.name) { catalog in
+                                var restored = task
+                                restored.archived = false
+                                try await catalog.save(restored)
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func row(_ name: String, detail: String? = nil, restore: @escaping @MainActor (WorkspaceCatalog) async throws -> Void) -> some View {
+        HStack {
+            Text(name).fontWeight(.semibold)
+            if let detail { Text(detail).foregroundStyle(Color.tallySecondary) }
+            Spacer()
+            Button("Restore") { changes.run(store, restore) }
+                .disabled(changes.isWorking || (store.isShared && store.isOffline))
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -180,6 +260,7 @@ private struct ProjectDetail: View {
     @Environment(AppStore.self) private var store
     let project: Project
     let changes: ChangeRunner
+    @State private var isArchiving = false
 
     private func save(_ edit: (inout Project) -> Void) {
         var new = project
@@ -191,8 +272,9 @@ private struct ProjectDetail: View {
         let overrides = (try? store.repo.listProjectTasks(projectID: project.id)) ?? []
         VStack(spacing: 0) {
             DetailHeader(title: project.name, subtitle: "\(store.clientName(project.clientID)) · \(store.monthHours { $0.entry.projectID == project.id }) this month") {
-                Button("Archive") { save { $0.archived = true } }
+                Button("Archive…") { isArchiving = true }
             }
+            .confirmArchive(project.name, isPresented: $isArchiving) { save { $0.archived = true } }
             Form {
                 Section {
                     SavingField(title: "Name", value: project.name) { name in if !name.isEmpty { save { $0.name = name } } }
@@ -257,6 +339,7 @@ private struct ClientDetail: View {
     let client: Client
     let changes: ChangeRunner
     let onOpen: (Project.ID) -> Void
+    @State private var isArchiving = false
 
     private func save(_ edit: (inout Client) -> Void) {
         var new = client
@@ -269,10 +352,11 @@ private struct ClientDetail: View {
         let ids = Set(projects.map(\.id))
         VStack(spacing: 0) {
             DetailHeader(title: client.name, subtitle: "\(projects.count == 1 ? "1 project" : "\(projects.count) projects") · \(store.monthHours { ids.contains($0.entry.projectID) }) this month") {
-                Button("Archive") { save { $0.archived = true } }
+                Button("Archive…") { isArchiving = true }
                     .disabled(!projects.isEmpty)
                     .help(projects.isEmpty ? "" : "Archive this client’s projects first.")
             }
+            .confirmArchive(client.name, isPresented: $isArchiving) { save { $0.archived = true } }
             Form {
                 Section("Billing") {
                     SavingField(title: "Name", value: client.name) { name in if !name.isEmpty { save { $0.name = name } } }

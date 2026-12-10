@@ -118,6 +118,7 @@ struct EditEntryScreen: View {
     @Environment(\.dismiss) private var dismiss
     let detail: TimeEntryDetail
     @State private var edit: TimeEntryEdit
+    @State private var deleting: TimeEntryDetail?
     @State private var errorMessage: String?
 
     init(detail: TimeEntryDetail) {
@@ -162,11 +163,8 @@ struct EditEntryScreen: View {
                         Text(errorMessage).foregroundStyle(Color.tallyDanger)
                     }
                     Section {
-                        Button("Delete Entry", role: .destructive) {
-                            store.deleteEntry(detail.id)
-                            dismiss()
-                        }
-                        .foregroundStyle(Color.tallyDanger)
+                        Button("Delete Entry", role: .destructive) { deleting = detail }
+                            .foregroundStyle(Color.tallyDanger)
                     }
                 }
                 .listRowBackground(Color.tallySurface)
@@ -175,6 +173,10 @@ struct EditEntryScreen: View {
             .scrollContentBackground(.hidden)
             .background(Color.tallyGrouped)
             .tint(.tallySecondary)
+            .confirmDelete($deleting) {
+                store.deleteEntry($0.id)
+                dismiss()
+            }
             .navigationTitle("Edit Entry")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -193,6 +195,17 @@ struct EditEntryScreen: View {
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+extension View {
+    func confirmDelete(_ entry: Binding<TimeEntryDetail?>, perform: @escaping (TimeEntryDetail) -> Void) -> some View {
+        alert("Delete This Entry?", isPresented: Binding { entry.wrappedValue != nil } set: { if !$0 { entry.wrappedValue = nil } }, presenting: entry.wrappedValue) { detail in
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) { perform(detail) }
+        } message: { detail in
+            Text("\(TimeMath.formatHM(minutes: detail.totalMinutes())) on \(detail.projectName) will be deleted. You can’t undo this.")
         }
     }
 }

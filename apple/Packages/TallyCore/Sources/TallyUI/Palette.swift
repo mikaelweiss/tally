@@ -14,6 +14,9 @@ extension Color {
     public static let tallySeparator = Color(light: 0xD7DFE9, dark: 0x2A3647)
     public static let tallyButton = Color(light: 0x14263D, dark: 0xEDF3FA)
     public static let tallyOnButton = Color(light: 0xFFFFFF, dark: 0x0C121B)
+    public static let tallyDisabledButton = Color(light: 0xC9D2DD, dark: 0x3A475A)
+    /// The chosen part of a control that offers a few choices.
+    public static let tallyChoice = Color(light: 0xFFFFFF, dark: 0x3A475A)
     public static let tallySelected = Color(light: 0xE5ECF5, dark: 0x1E2A3B)
     public static let tallyRunning = Color(light: 0xEFF5FD, dark: 0x101E33)
     public static let tallyRaised = Color(light: 0xFFFFFF, dark: 0x1D2838)

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Text for a button filled with `tallyButton`. The system drops that fill when the button is disabled or its window is in the background.
+/// Text for a button with `primaryButtonStyle`.
 public struct PrimaryLabel: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
@@ -13,7 +13,24 @@ public struct PrimaryLabel: View {
     public var body: some View {
         Text(title)
             .fontWeight(.semibold)
-            .foregroundStyle(isEnabled && appearsActive ? Color.tallyOnButton : .tallySecondary)
+            .foregroundStyle(!isEnabled ? Color.tallyText.opacity(0.7) : appearsActive ? .tallyOnButton : .tallyText)
+    }
+}
+
+private struct PrimaryButtonStyle: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .tint(isEnabled ? Color.tallyButton : .tallyDisabledButton)
+    }
+}
+
+extension View {
+    /// Fills a button for the main action. The system only fades the fill of a disabled button, which would leave it bright in dark mode.
+    public func primaryButtonStyle() -> some View {
+        modifier(PrimaryButtonStyle())
     }
 }
 
@@ -31,8 +48,7 @@ public struct PrimaryButton: View {
         Button(action: action) {
             PrimaryLabel(title).padding(.horizontal, 4)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(.tallyButton)
+        .primaryButtonStyle()
     }
 }
 

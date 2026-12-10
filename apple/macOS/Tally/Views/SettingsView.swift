@@ -111,7 +111,15 @@ struct SettingsView: View {
                     Text(place(workspace))
                 }
             }
-            Button("Add Workspace…") { SetupWindowController.shared.show() }
+        } header: {
+            HStack {
+                Text("Workspaces")
+                Spacer()
+                Button("Add Workspace", systemImage: "plus") { SetupWindowController.shared.show() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Add Workspace")
+            }
         }
     }
 
@@ -150,8 +158,28 @@ struct SettingsView: View {
                     updater.automaticallyDownloadsUpdates = on
                 })
             }
-            Link("Website", destination: TallyCloud.url)
-            Link("Source code", destination: URL(string: "https://github.com/mikaelweiss/tally")!)
+            ExternalLink(title: "Website", url: TallyCloud.url)
+            ExternalLink(title: "Source code", url: URL(string: "https://github.com/mikaelweiss/tally")!)
+        }
+    }
+}
+
+/// A row that opens a web page.
+private struct ExternalLink: View {
+    let title: LocalizedStringKey
+    let url: URL
+
+    var body: some View {
+        Link(destination: url) {
+            HStack {
+                Text(title).foregroundStyle(Color.tallyText)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .fontWeight(.medium)
+                    .foregroundStyle(Color.tallySecondary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
         }
     }
 }

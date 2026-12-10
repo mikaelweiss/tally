@@ -4,7 +4,18 @@ import Security
 enum KeychainStore {
     private static let service = "org.weisssolutions.tally"
 
+    #if DEBUG
+    /// Copies run with their own data folder keep sign-ins there, because macOS asks for a password each time a rebuilt app reads the Keychain.
+    private static var testTokens: UserDefaults? {
+        guard let folder = ProcessInfo.processInfo.environment["TALLY_DATA_DIR"] else { return nil }
+        return UserDefaults(suiteName: "\(folder)/sign-ins")
+    }
+    #endif
+
     static func saveToken(_ token: String, forWorkspace workspaceID: String) {
+        #if DEBUG
+        if let testTokens { return testTokens.set(token, forKey: workspaceID) }
+        #endif
         let data = Data(token.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -18,6 +29,9 @@ enum KeychainStore {
     }
 
     static func loadToken(forWorkspace workspaceID: String) -> String? {
+        #if DEBUG
+        if let testTokens { return testTokens.string(forKey: workspaceID) }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -34,6 +48,9 @@ enum KeychainStore {
     }
 
     static func deleteToken(forWorkspace workspaceID: String) {
+        #if DEBUG
+        if let testTokens { return testTokens.removeObject(forKey: workspaceID) }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

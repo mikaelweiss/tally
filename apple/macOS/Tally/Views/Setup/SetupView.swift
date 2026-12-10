@@ -10,13 +10,6 @@ struct SetupView: View {
         VStack(spacing: 0) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            if let error = model.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.tallyDanger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 56)
-                    .padding(.bottom, 12)
-            }
             if model.step != .welcome {
                 footer
             }
@@ -60,8 +53,7 @@ struct SetupView: View {
                 Button { model.go(.place) } label: {
                     PrimaryLabel("Get Started").frame(width: 190)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.tallyButton)
+                .primaryButtonStyle()
                 .keyboardShortcut(.defaultAction)
                 Button { model.go(.join) } label: {
                     Text("Join a Team").frame(width: 190)
@@ -118,15 +110,28 @@ struct SetupView: View {
 
     private var cloudCode: some View {
         page("Check your email", "Enter the 6-digit code we sent to \(model.email).") {
-            TextField("Code", text: $model.code, prompt: Text("000000"))
+            TextField("Code", text: $model.code, prompt: Text("6 digits"))
                 .textContentType(.oneTimeCode)
-                .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                .monospacedDigit()
                 .focused($focused)
                 .onChange(of: model.code) { _, new in
                     let digits = String(new.filter(\.isNumber).prefix(6))
-                    if digits != new { model.code = digits }
+                    if digits != new {
+                        model.code = digits
+                    } else if digits.count == 6 {
+                        model.signIn()
+                    } else if !digits.isEmpty {
+                        model.errorMessage = nil
+                    }
                 }
-            Button("Send a New Code") { model.sendCode() }
+        } below: {
+            HStack(spacing: 4) {
+                Text("Didn’t get it?").foregroundStyle(Color.tallySecondary)
+                Button("Send a New Code") { model.sendCode() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.tallyAccent)
+                    .disabled(model.isWorking)
+            }
         }
     }
 
@@ -134,7 +139,8 @@ struct SetupView: View {
         page(model.rejectedHost.map { "Tally can’t sign in to \($0)" } ?? "Choose your server",
              model.rejectedHost != nil
                 ? "Check the user name, and make sure your SSH key is allowed on that computer."
-                : (model.discovery.hosts.isEmpty ? "Enter the address of a Mac or Linux computer you can sign in to." : "Tally found these computers on your network.")) {
+                : (model.discovery.hosts.isEmpty ? "Enter the address of a Mac or Linux computer you can sign in to." : "Tally found these computers on your network."),
+             isLong: true) {
             if model.rejectedHost == nil {
                 if !model.discovery.hosts.isEmpty {
                     Picker("Server", selection: $model.selectedHost) {
@@ -201,7 +207,7 @@ struct SetupView: View {
     }
 
     private var aboutYou: some View {
-        page("About you", "These appear on your invoices. You can change them later.") {
+        page("About you", "Your business name appears on your invoices. You can change it later in Settings.") {
             TextField("Your name", text: $model.yourName)
             TextField("Business name", text: $model.businessName, prompt: Text("Required"))
                 .focused($focused)
@@ -225,7 +231,11 @@ struct SetupView: View {
         }
     }
 
-    private func page(_ title: String, _ subtitle: String, @ViewBuilder fields: () -> some View) -> some View {
+    /// - Parameter isLong: Lets the fields scroll when there are more than fit.
+    private func page(
+        _ title: String, _ subtitle: String, isLong: Bool = false,
+        @ViewBuilder fields: () -> some View, @ViewBuilder below: () -> some View = { EmptyView() }
+    ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             heading(title, subtitle)
                 .padding(.horizontal, 56)
@@ -233,7 +243,18 @@ struct SetupView: View {
             Form { fields() }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
+                .fixedSize(horizontal: false, vertical: !isLong)
                 .padding(.horizontal, 36)
+            VStack(alignment: .leading, spacing: 10) {
+                if let error = model.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.tallyDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                below()
+            }
+            .padding(.horizontal, 66)
+            .padding(.bottom, isLong ? 10 : 0)
         }
     }
 
