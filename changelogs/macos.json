@@ -1,3 +1,126 @@
 {
-  "releases": []
+  "releases": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-10T08:02:40Z",
+      "changes": [
+        {
+          "type": "Added",
+          "description": "Restore clients, projects, and tasks you archived."
+        },
+        {
+          "type": "Changed",
+          "description": "Archiving and deleting ask you to confirm first."
+        },
+        {
+          "type": "Changed",
+          "description": "Type a date or pick it from a calendar, and number fields format themselves."
+        },
+        {
+          "type": "Added",
+          "description": "Delete your account from Settings."
+        },
+        {
+          "type": "Added",
+          "description": "Edit any entry's project, notes, date, and times, and see your whole week by project."
+        },
+        {
+          "type": "Changed",
+          "description": "New Entry uses the day you\u2019re on. If a timer can\u2019t start there, Tally asks what to do."
+        },
+        {
+          "type": "Changed",
+          "description": "Entries stay in the order you made them, so starting a timer no longer moves its row."
+        },
+        {
+          "type": "Changed",
+          "description": "When you come back to a running timer, choose whether to keep or remove the time you were away."
+        },
+        {
+          "type": "Added",
+          "description": "An invoice you\u2019ve started is still there after you switch sections or quit."
+        },
+        {
+          "type": "Fixed",
+          "description": "Invoices always show the tax rate and amount once you enter a rate."
+        },
+        {
+          "type": "Changed",
+          "description": "See the invoice as you make it, and group, round, or tax it before you send it."
+        },
+        {
+          "type": "Added",
+          "description": "Open the privacy policy and terms from the Help menu."
+        },
+        {
+          "type": "Added",
+          "description": "Approved and invoiced time shows a lock, and says how to change it."
+        },
+        {
+          "type": "Fixed",
+          "description": "Long invoices save every page to PDF."
+        },
+        {
+          "type": "Changed",
+          "description": "The menu bar window closes when you open another Tally window from it."
+        },
+        {
+          "type": "Changed",
+          "description": "Archive, Remove, Void, and Move are in the More menu and when you right-click."
+        },
+        {
+          "type": "Fixed",
+          "description": "Tally Cloud uses the name you enter in setup, and admins can change names in Team."
+        },
+        {
+          "type": "Changed",
+          "description": "New chalk app icon and menu bar symbol, with a calmer blue look."
+        },
+        {
+          "type": "Fixed",
+          "description": "Admins no longer see or stop a teammate's timer as their own."
+        },
+        {
+          "type": "Changed",
+          "description": "Reports show hours and money by project or person, with every entry."
+        },
+        {
+          "type": "Fixed",
+          "description": "Setup lists your servers by name, and you can click anywhere on a choice."
+        },
+        {
+          "type": "Changed",
+          "description": "Settings opens in its own window, with Command-comma."
+        },
+        {
+          "type": "Changed",
+          "description": "Setup is shorter, and can install Tally on your own server for you."
+        },
+        {
+          "type": "Fixed",
+          "description": "Clients and projects you add in a shared workspace reach your whole team."
+        },
+        {
+          "type": "Added",
+          "description": "Sort and resize the columns in every table. The last column you click sorts first."
+        },
+        {
+          "type": "Changed",
+          "description": "Stopping the timer in the sidebar shows you the entry it added to."
+        },
+        {
+          "type": "Fixed",
+          "description": "Set up and use your own server over Tailscale."
+        },
+        {
+          "type": "Changed",
+          "description": "The current hour shows as a faint tally mark that fills up."
+        },
+        {
+          "type": "Added",
+          "description": "Review and approve your team's weeks, and withdraw an approval if something needs to change."
+        }
+      ]
+    }
+  ]
 }
