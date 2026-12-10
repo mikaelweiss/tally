@@ -13,6 +13,12 @@ import (
 	"github.com/mikaelweiss/tally/server/internal/db"
 )
 
+const (
+	maxCodeAttempts    = 5
+	maxCodesPerHour    = 5
+	signInCodeLifetime = 15 * time.Minute
+)
+
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
@@ -23,6 +29,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 // handleBootstrap initializes the first Admin user and workspace on a fresh self-hosted server.
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
+	if s.mode != ModeSelfHosted {
+		writeError(w, http.StatusBadRequest, "bootstrap_unavailable", "Sign in with your email to set up a workspace.")
+		return
+	}
 	var req struct {
 		DisplayName   string `json:"display_name"`
 		WorkspaceName string `json:"workspace_name"`
@@ -136,6 +146,17 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var recent int
+	hourAgo := s.clock().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	if err := s.store.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM auth_otps WHERE email = ? AND created_at > ?`, email, hourAgo).Scan(&recent); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not create a sign-in code.")
+		return
+	}
+	if recent >= maxCodesPerHour {
+		writeError(w, http.StatusTooManyRequests, "too_many_codes", "Too many codes were sent to this email. Try again in an hour.")
+		return
+	}
+
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not generate a sign-in code.")
@@ -143,7 +164,7 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
 	now := s.nowRFC3339()
-	exp := s.clock().Add(15 * time.Minute).Format(time.RFC3339Nano)
+	exp := s.clock().Add(signInCodeLifetime).Format(time.RFC3339Nano)
 
 	if _, err := s.store.DB.ExecContext(r.Context(), `
 		INSERT INTO auth_otps (id, email, code_hash, expires_at, created_at)
@@ -190,14 +211,16 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var otpID, expiresAt string
+	// Only the newest code works, so asking for more codes never gives someone more to guess at.
+	var otpID, codeHash, expiresAt string
+	var consumedAt sql.NullString
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, expires_at
+		SELECT id, code_hash, expires_at, consumed_at
 		FROM auth_otps
-		WHERE email = ? AND code_hash = ? AND consumed_at IS NULL
-		ORDER BY created_at DESC LIMIT 1
-	`, email, hashSecret(code)).Scan(&otpID, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
+		WHERE email = ?
+		ORDER BY created_at DESC, rowid DESC LIMIT 1
+	`, email).Scan(&otpID, &codeHash, &expiresAt, &consumedAt)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && consumedAt.Valid) {
 		writeError(w, http.StatusUnauthorized, "invalid_code", "That sign-in code is invalid or expired. Request a new code.")
 		return
 	}
@@ -207,6 +230,25 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if exp, err := time.Parse(time.RFC3339Nano, expiresAt); err == nil && s.clock().After(exp) {
 		writeError(w, http.StatusUnauthorized, "expired_code", "That sign-in code has expired. Request a new code.")
+		return
+	}
+
+	// The attempt is counted before the code is compared, so guesses sent at the same time can't share one attempt.
+	counted, err := tx.ExecContext(ctx, `UPDATE auth_otps SET attempts = attempts + 1 WHERE id = ? AND attempts < ?`, otpID, maxCodeAttempts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not verify your code.")
+		return
+	}
+	if n, _ := counted.RowsAffected(); n == 0 {
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "That code was entered wrong too many times. Request a new code.")
+		return
+	}
+	if codeHash != hashSecret(code) {
+		if err := tx.Commit(); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "Could not verify your code.")
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "invalid_code", "That sign-in code is invalid or expired. Request a new code.")
 		return
 	}
 
@@ -317,7 +359,6 @@ func (s *Server) handleInviteRedeem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code        string `json:"code"`
 		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
 		DeviceName  string `json:"device_name"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -330,6 +371,9 @@ func (s *Server) handleInviteRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing_fields", "Enter the invite code and your name.")
 		return
 	}
+
+	auth, authErr := s.authenticate(r)
+	signedIn := authErr == nil
 
 	ctx := r.Context()
 	tx, err := s.store.DB.BeginTx(ctx, nil)
@@ -365,28 +409,11 @@ func (s *Server) handleInviteRedeem(w http.ResponseWriter, r *http.Request) {
 
 	now := s.nowRFC3339()
 	userID := newID()
-	emailStr := strings.ToLower(strings.TrimSpace(req.Email))
-	var emailVal any
-	if emailStr != "" {
-		emailVal = emailStr
-	}
+	email := ""
 
-	// Reuse existing user if signed in or matching email; otherwise create a new user.
-	if auth, authErr := s.authenticate(r); authErr == nil {
-		userID = auth.UserID
-	} else if emailStr != "" {
-		var existingID string
-		if qErr := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, emailStr).Scan(&existingID); qErr == nil {
-			userID = existingID
-		} else {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO users (id, email, display_name, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?)
-			`, userID, emailVal, req.DisplayName, now, now); err != nil {
-				writeError(w, http.StatusInternalServerError, "server_error", "Could not create your account.")
-				return
-			}
-		}
+	// Only a session proves who someone is. An invite never signs anyone in to an existing account.
+	if signedIn {
+		userID, email = auth.UserID, auth.Email
 	} else {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO users (id, email, display_name, created_at, updated_at)
@@ -404,15 +431,20 @@ func (s *Server) handleInviteRedeem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var memberID string
+	var isCurrent bool
 	err = tx.QueryRowContext(ctx, `
-		SELECT id FROM workspace_members WHERE workspace_id = ? AND user_id = ?
-	`, wsID, userID).Scan(&memberID)
+		SELECT id, active = 1 AND deleted_at IS NULL FROM workspace_members WHERE workspace_id = ? AND user_id = ?
+	`, wsID, userID).Scan(&memberID, &isCurrent)
+	if err == nil && isCurrent {
+		writeError(w, http.StatusConflict, "already_member", "You’re already in this workspace. Send this link to the person you want to invite.")
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		memberID = newID()
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO workspace_members (id, workspace_id, user_id, display_name, email, role, active, sync_seq, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-		`, memberID, wsID, userID, req.DisplayName, emailStr, role, seq, now); err != nil {
+		`, memberID, wsID, userID, req.DisplayName, email, role, seq, now); err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error", "Could not add you to the workspace.")
 			return
 		}
@@ -506,6 +538,7 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request, au
 func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request, auth authContext) {
 	var req struct {
 		Name             string `json:"name"`
+		OwnerName        string `json:"owner_name"`
 		TimerMode        string `json:"timer_mode"`
 		WeekStartDay     *int   `json:"week_start_day"`
 		ApprovalsEnabled bool   `json:"approvals_enabled"`
@@ -519,6 +552,10 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request, a
 	if req.Name == "" {
 		writeError(w, http.StatusBadRequest, "missing_name", "Enter a name for the workspace.")
 		return
+	}
+	ownerName := strings.TrimSpace(req.OwnerName)
+	if ownerName == "" {
+		ownerName = auth.DisplayName
 	}
 	if req.TimerMode == "" {
 		req.TimerMode = "duration"
@@ -552,7 +589,7 @@ func (s *Server) handleCreateWorkspace(w http.ResponseWriter, r *http.Request, a
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO workspace_members (id, workspace_id, user_id, display_name, email, role, active, sync_seq, updated_at)
 		VALUES (?, ?, ?, ?, ?, 'admin', 1, 1, ?)
-	`, memberID, wsID, auth.UserID, auth.DisplayName, auth.Email, now); err != nil {
+	`, memberID, wsID, auth.UserID, ownerName, auth.Email, now); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not add you to the workspace.")
 		return
 	}

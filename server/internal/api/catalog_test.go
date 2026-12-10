@@ -91,6 +91,26 @@ func TestRateChangesReachUnlockedTimeOnly(t *testing.T) {
 	}
 }
 
+func TestACostRateReplacesTheOneStartingTheSameDay(t *testing.T) {
+	f := newFixture(t)
+	f.addEntry(f.token, "today", "2026-12-09")
+	for _, cents := range []int{5000, 6500} {
+		f.must(http.StatusCreated, "POST", "/members/"+f.adminID+"/cost-rates", f.token, map[string]any{"rate_cents": cents, "effective_from": "2000-01-01"})
+	}
+	current := 0
+	for _, rate := range f.changes(f.token, "member_cost_rates", "0") {
+		if rate["deleted_at"] == nil {
+			current++
+		}
+	}
+	if current != 1 {
+		t.Errorf("%d rates start on the same day", current)
+	}
+	if got := f.changes(f.token, "time_entries", "0")["today"]["cost_rate_cents"].(float64); got != 6500 {
+		t.Errorf("time costs %v, want the corrected rate", got)
+	}
+}
+
 func TestFinishedTimeNeverDisturbsTheRunningTimer(t *testing.T) {
 	f := newFixture(t)
 	f.addEntry(f.token, "running", "2026-12-09")

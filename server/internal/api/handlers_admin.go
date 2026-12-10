@@ -419,6 +419,7 @@ func (s *Server) handleUpsertProjectMember(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, mc memberContext) {
 	memberID := r.PathValue("memberID")
 	var req struct {
+		DisplayName              *string `json:"display_name"`
 		Role                     *string `json:"role"`
 		DefaultBillableRateCents *int64  `json:"default_billable_rate_cents"`
 		Active                   *bool   `json:"active"`
@@ -430,6 +431,13 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, mc m
 	if req.Role != nil && *req.Role != "admin" && *req.Role != "member" {
 		writeError(w, http.StatusBadRequest, "invalid_role", "Role must be Admin or Member.")
 		return
+	}
+	if req.DisplayName != nil {
+		*req.DisplayName = strings.TrimSpace(*req.DisplayName)
+		if *req.DisplayName == "" {
+			writeError(w, http.StatusBadRequest, "missing_name", "Enter a name.")
+			return
+		}
 	}
 
 	ctx := r.Context()
@@ -452,13 +460,14 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, mc m
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE workspace_members
-		SET role = COALESCE(?, role),
+		SET display_name = COALESCE(?, display_name),
+		    role = COALESCE(?, role),
 		    default_billable_rate_cents = COALESCE(?, default_billable_rate_cents),
 		    active = COALESCE(?, active),
 		    sync_seq = ?,
 		    updated_at = ?
 		WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
-	`, req.Role, req.DefaultBillableRateCents, actVal, seq, now, memberID, mc.WorkspaceID)
+	`, req.DisplayName, req.Role, req.DefaultBillableRateCents, actVal, seq, now, memberID, mc.WorkspaceID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not update member.")
 		return
@@ -502,6 +511,13 @@ func (s *Server) handleAddCostRate(w http.ResponseWriter, r *http.Request, mc me
 	now := s.nowRFC3339()
 	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not save cost rate.")
+		return
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE member_cost_rates SET deleted_at = ?, sync_seq = ?, updated_at = ?
+		WHERE workspace_id = ? AND member_id = ? AND effective_from = ? AND deleted_at IS NULL
+	`, now, seq, now, mc.WorkspaceID, memberID, req.EffectiveFrom); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not save cost rate.")
 		return
 	}
