@@ -1,5 +1,6 @@
 import SwiftUI
 import TallyCore
+import TallyUI
 
 struct TimeDashboardView: View {
     enum LayoutMode: String, CaseIterable {

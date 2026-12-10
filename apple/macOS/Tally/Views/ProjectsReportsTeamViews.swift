@@ -3,6 +3,7 @@ import CoreImage.CIFilterBuiltins
 import Sparkle
 import SwiftUI
 import TallyCore
+import TallyUI
 
 struct ReportsView: View {
     @Environment(AppStore.self) private var store

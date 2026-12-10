@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TallyCore
+import TallyUI
 import WebKit
 
 struct HTMLPreviewWebView: NSViewRepresentable {

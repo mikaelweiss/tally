@@ -1,5 +1,6 @@
 import SwiftUI
 import TallyCore
+import TallyUI
 
 struct MenuBarPopoverView: View {
     @Environment(AppStore.self) private var store
@@ -333,6 +334,3 @@ struct IdlePromptView: View {
     }
 }
 
-extension Color {
-    static let tallyAccent = Color(red: 0.878, green: 0.353, blue: 0.106)
-}

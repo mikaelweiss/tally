@@ -2,6 +2,7 @@ import AppKit
 import Sparkle
 import SwiftUI
 import TallyCore
+import TallyUI
 
 final class TallyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,7 +36,7 @@ struct TallyApp: App {
                 .environment(store)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: store.activeTimer != nil ? "clock.fill" : "clock")
+                Image(nsImage: .tallyMenuBar)
                 if let label = store.menuBarLabel {
                     Text(label)
                         .monospacedDigit()

@@ -1,6 +1,7 @@
 import AppIntents
 import SwiftUI
 import TallyCore
+import TallyUI
 import WidgetKit
 
 struct StopRunningTimerIntent: AppIntent {
@@ -77,7 +78,7 @@ struct TallyTimelineProvider: TimelineProvider {
 
 struct TallyWidgetView: View {
     let entry: TallyWidgetEntry
-    private let accent = Color(red: 0.878, green: 0.353, blue: 0.106)
+    private let accent = Color.tallyAccent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

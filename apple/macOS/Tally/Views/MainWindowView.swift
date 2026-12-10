@@ -1,6 +1,7 @@
 import Sparkle
 import SwiftUI
 import TallyCore
+import TallyUI
 
 enum MainTab: String, Hashable, CaseIterable, Identifiable {
     case time = "Time"
