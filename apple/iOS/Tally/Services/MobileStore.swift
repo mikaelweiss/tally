@@ -35,6 +35,15 @@ enum MobileKeychain {
               let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
+
+    static func deleteToken(forWorkspace workspaceID: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: workspaceID,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }
 
 @MainActor
@@ -130,6 +139,8 @@ final class MobileStore {
     func refreshCurrentWorkspaceData() {
         guard let ws = currentWorkspace else {
             clients = []; projects = []; tasks = []; dayEntries = []; weekDays = []; weekTotalMinutes = 0; activeTimer = nil
+            WidgetCenter.shared.reloadAllTimelines()
+            scheduleLocalReminder()
             return
         }
         clients = (try? repo.listClients(workspaceID: ws.id)) ?? []
@@ -276,6 +287,14 @@ final class MobileStore {
         reloadAll()
         selectWorkspace(ws)
         await syncNow()
+    }
+
+    /// Removes a deleted account's workspaces and sign-ins from this iPhone.
+    func forget(_ account: Account) {
+        let ids = account.workspaces.map(\.id)
+        try? repo.forgetWorkspaces(ids)
+        ids.forEach(MobileKeychain.deleteToken)
+        reloadAll()
     }
 
     func apiClientForCurrentWorkspace() -> TallyAPIClient? {

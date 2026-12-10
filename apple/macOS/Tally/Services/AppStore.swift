@@ -330,9 +330,18 @@ final class AppStore {
         return TallyAPIClient(baseURL: server, token: known.flatMap { KeychainStore.loadToken(forWorkspace: $0.id) })
     }
 
-    func apiClientForCurrentWorkspace() -> TallyAPIClient? {
-        guard let ws = currentWorkspace,
-              ws.connectionMode != .local,
+    /// Removes a deleted account's workspaces and sign-ins from this Mac.
+    func forget(_ account: Account) {
+        let ids = account.workspaces.map(\.id)
+        try? repo.forgetWorkspaces(ids)
+        ids.forEach(KeychainStore.deleteToken)
+        reloadAll()
+    }
+
+    func apiClientForCurrentWorkspace() -> TallyAPIClient? { currentWorkspace.flatMap(apiClient) }
+
+    func apiClient(for ws: Workspace) -> TallyAPIClient? {
+        guard ws.connectionMode != .local,
               let urlStr = ws.serverURL,
               let url = URL(string: urlStr),
               let token = KeychainStore.loadToken(forWorkspace: ws.id) else {

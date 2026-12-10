@@ -173,6 +173,10 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
+	isReview := s.review.matches(email)
+	if isReview {
+		code = s.review.Code
+	}
 	now := s.nowRFC3339()
 	exp := s.clock().Add(signInCodeLifetime).Format(time.RFC3339Nano)
 
@@ -183,7 +187,7 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not create a sign-in code.")
 		return
 	}
-	if s.emailSender != nil {
+	if s.emailSender != nil && !isReview {
 		if err := s.emailSender.SendOTP(r.Context(), email, code); err != nil {
 			// Cloudflare replaces the body of a 502, which would hide this message.
 			writeError(w, http.StatusServiceUnavailable, "email_failed", "Could not send the sign-in email. Please try again.")
@@ -269,6 +273,14 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	isReview := s.review.matches(email)
+	if isReview {
+		if err := s.resetReviewAccountTx(ctx, tx); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "Could not load your account.")
+			return
+		}
+	}
+
 	var userID, displayName string
 	err = tx.QueryRowContext(ctx, `SELECT id, display_name FROM users WHERE email = ?`, email).Scan(&userID, &displayName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -283,6 +295,12 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 		`, userID, email, displayName, now, now); err != nil {
 			writeError(w, http.StatusInternalServerError, "server_error", "Could not create your account.")
 			return
+		}
+		if isReview {
+			if err := s.addSampleWorkspaceTx(ctx, tx, userID); err != nil {
+				writeError(w, http.StatusInternalServerError, "server_error", "Could not create your account.")
+				return
+			}
 		}
 	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not load your account.")

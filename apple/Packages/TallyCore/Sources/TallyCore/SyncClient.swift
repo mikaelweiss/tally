@@ -356,7 +356,7 @@ public struct TallyAPIClient: Sendable {
         let _: IgnoredResponse = try await request(method: method, path: path, body: body)
     }
 
-    private func request<Body: Encodable, Res: Decodable>(method: String, path: String, body: Body?) async throws -> Res {
+    func request<Body: Encodable, Res: Decodable>(method: String, path: String, body: Body?) async throws -> Res {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw TallyUserError("The server address is invalid. Check your workspace settings.")
         }

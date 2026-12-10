@@ -204,3 +204,20 @@ func percentagesRefuseAnythingElse(text: String) {
     let start = try #require(saved.segments.first.flatMap { DateFormatting.parseISO($0.startedAt) })
     #expect(DateFormatting.ymd(start) == "2026-12-10")
 }
+
+@Test func forgettingAWorkspaceRemovesItsDataAndNothingElse() throws {
+    let s = try Studio(shared: true)
+    let entry = TimeEntry(id: "mine", workspaceID: s.ws.id, memberID: s.ws.currentMemberID, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-09")
+    try s.db.queue.write { db in
+        try entry.insert(db)
+        try TimeSegment(id: "live", workspaceID: s.ws.id, timeEntryID: "mine", startedAt: "2026-12-09T15:00:00Z").insert(db)
+    }
+    let other = try s.repo.createLocalWorkspace(name: "Other", ownerName: "Mikael", initialClientName: "Harbor", initialProjectName: "Site", initialHourlyRateCents: 9000)
+
+    try s.repo.forgetWorkspaces([s.ws.id])
+
+    #expect(try s.repo.listWorkspaces().map(\.id) == [other.id])
+    let left = try s.db.queue.read { try TimeEntry.fetchCount($0) + TimeSegment.fetchCount($0) }
+    #expect(left == 0)
+    #expect(try s.repo.listProjects(workspaceID: other.id).count == 1)
+}

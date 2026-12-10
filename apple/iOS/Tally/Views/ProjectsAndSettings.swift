@@ -66,6 +66,7 @@ struct SettingsScreen: View {
     @State private var isConnecting = false
     @State private var isBlocked = false
     @State private var invite: InviteLink?
+    @State private var deletion = AccountDeletion()
 
     var body: some View {
         @Bindable var store = store
@@ -119,6 +120,13 @@ struct SettingsScreen: View {
                     Section {
                         LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     }
+                    Section {
+                        Button("Delete Account…", role: .destructive) {
+                            deletion.ask(store.apiClientForCurrentWorkspace(), finish: store.forget)
+                        }
+                        .foregroundStyle(Color.tallyDanger)
+                        .disabled(deletion.isWorking)
+                    }
                 }
                 .listRowBackground(Color.tallySurface)
             }
@@ -126,6 +134,7 @@ struct SettingsScreen: View {
             .background(Color.tallyGrouped)
             .navigationTitle("Settings")
             .sheet(isPresented: $isConnecting) { ConnectView(invite: $invite) }
+            .deletesAccount(deletion)
             .alert("Notifications Are Off", isPresented: $isBlocked) {
                 Button("Cancel", role: .cancel) {}
                 Button("Open Settings") {

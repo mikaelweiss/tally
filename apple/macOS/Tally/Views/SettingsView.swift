@@ -164,6 +164,7 @@ struct BusinessSettings: View {
 struct WorkspaceSettings: View {
     @Environment(AppStore.self) private var store
     @State private var changes = ChangeRunner()
+    @State private var deletion = AccountDeletion()
 
     var body: some View {
         SettingsPane(changes: changes) {
@@ -175,22 +176,19 @@ struct WorkspaceSettings: View {
                             Text(place(workspace)).font(.subheadline).foregroundStyle(Color.tallySecondary)
                         }
                         Spacer()
-                        if workspace.connectionMode == .local {
-                            Menu("More", systemImage: "ellipsis") { moveButton(workspace) }
-                                .labelStyle(.iconOnly)
-                                .menuIndicator(.hidden)
-                                .buttonStyle(.borderless)
-                                .fixedSize()
-                        } else if workspace.id == store.currentWorkspace?.id {
+                        if workspace.connectionMode != .local, workspace.id == store.currentWorkspace?.id {
                             Text(store.isOffline ? "Offline" : store.isSyncing ? "Syncing" : "Synced")
                                 .foregroundStyle(Color.tallySecondary)
                         }
+                        Menu("More", systemImage: "ellipsis") { actions(workspace) }
+                            .labelStyle(.iconOnly)
+                            .menuIndicator(.hidden)
+                            .buttonStyle(.borderless)
+                            .fixedSize()
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
-                    .contextMenu {
-                        if workspace.connectionMode == .local { moveButton(workspace) }
-                    }
+                    .contextMenu { actions(workspace) }
                 }
             }
             Section {} footer: {
@@ -199,10 +197,22 @@ struct WorkspaceSettings: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+        .deletesAccount(deletion)
     }
 
-    private func moveButton(_ workspace: Workspace) -> some View {
-        Button("Move…") { SetupWindowController.shared.show(purpose: .move(workspace)) }
+    @ViewBuilder
+    private func actions(_ workspace: Workspace) -> some View {
+        if workspace.connectionMode == .local {
+            Button("Move…") { SetupWindowController.shared.show(purpose: .move(workspace)) }
+        } else {
+            Button("Delete Account…", role: .destructive) {
+                deletion.ask(store.apiClient(for: workspace)) { account in
+                    store.forget(account)
+                    if store.needsOnboarding { SetupWindowController.shared.show() }
+                }
+            }
+            .disabled(deletion.isWorking)
+        }
     }
 
     private func place(_ workspace: Workspace) -> String {

@@ -54,6 +54,7 @@ func main() {
 		EmailSender: emailSender,
 		LandingFS:   landingFS,
 		SendsPush:   *pushRelayURL != "",
+		Review:      api.ReviewAccount{Email: os.Getenv("REVIEW_EMAIL"), Code: os.Getenv("REVIEW_CODE")},
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

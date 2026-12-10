@@ -40,6 +40,7 @@ type Config struct {
 	EmailSender EmailSender
 	LandingFS   fs.FS
 	SendsPush   bool
+	Review      ReviewAccount
 	Clock       func() time.Time
 }
 
@@ -52,6 +53,7 @@ type Server struct {
 	emailSender EmailSender
 	landingFS   fs.FS
 	sendsPush   bool
+	review      ReviewAccount
 	clock       func() time.Time
 	mux         *http.ServeMux
 	codeLimit   visitorLimit
@@ -76,6 +78,7 @@ func NewServer(cfg Config) *Server {
 		emailSender: cfg.EmailSender,
 		landingFS:   cfg.LandingFS,
 		sendsPush:   cfg.SendsPush,
+		review:      cfg.Review,
 		clock:       cfg.Clock,
 		mux:         http.NewServeMux(),
 	}
@@ -94,6 +97,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/otp/request", s.handleOTPRequest)
 	s.mux.HandleFunc("POST /api/v1/auth/otp/verify", s.handleOTPVerify)
 	s.mux.HandleFunc("POST /api/v1/auth/invite/redeem", s.handleInviteRedeem)
+
+	s.mux.HandleFunc("GET /api/v1/account", s.requireAuth(s.handleAccount))
+	s.mux.HandleFunc("DELETE /api/v1/account", s.requireAuth(s.handleDeleteAccount))
 
 	// Workspaces & Import
 	s.mux.HandleFunc("GET /api/v1/workspaces", s.requireAuth(s.handleListWorkspaces))
