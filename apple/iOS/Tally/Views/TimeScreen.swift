@@ -41,6 +41,7 @@ struct TimeScreen: View {
                 Group {
                     WeekStrip()
                         .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                     if let timer = store.activeTimer {
                         Section {
@@ -54,6 +55,7 @@ struct TimeScreen: View {
                             if !isClosed { WideButton("New Entry") { sheet = .new }.frame(width: 180) }
                         }
                         .padding(.top, 40)
+                        .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                     } else {
                         Section {
@@ -104,9 +106,26 @@ struct TimeScreen: View {
         }
     }
 
+    @ViewBuilder
     private func row(_ detail: TimeEntryDetail, isClosed: Bool) -> some View {
-        let lock = detail.entry.lock ?? (isClosed ? .approved : nil)
-        return HStack(spacing: 14) {
+        if let lock = detail.entry.lock ?? (isClosed ? .approved : nil) {
+            Button { explainedLock = lock } label: {
+                rowContent(detail, lock: lock) { LockSymbol(size: 40) }
+            }
+            .buttonStyle(.plain)
+        } else {
+            rowContent(detail) {
+                TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
+            }
+            .onTapGesture { sheet = .edit(detail) }
+            .swipeActions {
+                Button("Delete", systemImage: "trash") { deleting = detail }.tint(.red)
+            }
+        }
+    }
+
+    private func rowContent(_ detail: TimeEntryDetail, lock: TimeLock? = nil, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail.projectName).font(.headline)
                 Text([detail.clientName, detail.taskName, lock?.label].compactMap { $0 }.joined(separator: " · "))
@@ -118,22 +137,10 @@ struct TimeScreen: View {
             Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now)))
                 .font(.body.weight(.medium).monospacedDigit())
                 .foregroundStyle(lock == nil ? Color.tallyText : .tallySecondary)
-            if lock == nil {
-                TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
-            } else {
-                LockSymbol(size: 40)
-            }
+            control()
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .onTapGesture {
-            if let lock { explainedLock = lock } else { sheet = .edit(detail) }
-        }
-        .swipeActions {
-            if lock == nil {
-                Button("Delete", systemImage: "trash") { deleting = detail }.tint(.red)
-            }
-        }
     }
 
     private var workspaceMenu: some View {
