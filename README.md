@@ -3,7 +3,6 @@
 Open-source native macOS and iOS time tracker inspired by classic Harvest — built on SQLite, offline-first sync, teams, timesheet approvals, and native PDF invoicing.
 
 - **Website:** [tally.weisssolutions.org](https://tally.weisssolutions.org)
-- **Bundle ID:** `org.weisssolutions.tally`
 - **License:** MIT
 
 ## Workspace Modes
