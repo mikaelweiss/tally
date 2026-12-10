@@ -92,28 +92,37 @@ struct TeamView: View {
     private var approvals: some View {
         if store.currentWorkspace?.approvalsEnabled != true {
             EmptyMessage("Approvals are off", message: "Turn on weekly timesheet approval in Settings to review your team’s time.")
-        } else if store.weeksToApprove.isEmpty {
+        } else if store.weeksToApprove.isEmpty, store.approvedWeeks.isEmpty {
             EmptyMessage("You’re all caught up", message: "Submitted weeks appear here for you to approve.")
         } else {
-            List(store.weeksToApprove) { week in
-                let name = store.member(week.memberID)?.displayName ?? ""
-                HStack(spacing: 14) {
-                    Initials(name: name, size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.system(size: 14, weight: .semibold))
-                        Text(WeekRange.title(from: DateFormatting.parseYMD(week.weekStartDate) ?? Date()))
-                            .foregroundStyle(Color.tallySecondary)
-                    }
-                    Spacer()
-                    Text(TimeMath.formatHM(minutes: store.minutes(in: week)))
-                        .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                    Button("Review") { reviewing = [week.id] }
+            List {
+                if !store.weeksToApprove.isEmpty {
+                    Section("Waiting for approval") { ForEach(store.weeksToApprove) { row($0, action: "Review") } }
                 }
-                .padding(.vertical, 10)
+                if !store.approvedWeeks.isEmpty {
+                    Section("Approved") { ForEach(store.approvedWeeks) { row($0, action: "View") } }
+                }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
         }
+    }
+
+    private func row(_ week: TimesheetWeek, action: LocalizedStringKey) -> some View {
+        let name = store.member(week.memberID)?.displayName ?? ""
+        return HStack(spacing: 14) {
+            Initials(name: name, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 14, weight: .semibold))
+                Text(WeekRange.title(from: DateFormatting.parseYMD(week.weekStartDate) ?? Date()))
+                    .foregroundStyle(Color.tallySecondary)
+            }
+            Spacer()
+            Text(TimeMath.formatHM(minutes: store.minutes(in: week)))
+                .font(.system(size: 16, weight: .semibold).monospacedDigit())
+            Button(action) { reviewing = [week.id] }
+        }
+        .padding(.vertical, 10)
     }
 }
 
@@ -384,11 +393,19 @@ struct ReviewWeekView: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             HStack(spacing: 8) {
-                Text("Approving locks this time so it can’t be changed.").foregroundStyle(Color.tallySecondary)
-                Spacer()
-                Button("Return…") { isReturning = true }
-                PrimaryButton("Approve") {
-                    changes.run(store, { try await $0.approveWeek(week.weekStartDate, memberID: week.memberID) }, then: onDone)
+                if week.status == .approved {
+                    Text("This week is approved, so its time can’t be changed.").foregroundStyle(Color.tallySecondary)
+                    Spacer()
+                    Button("Withdraw Approval") {
+                        changes.run(store, { try await $0.returnWeek(week.weekStartDate, memberID: week.memberID, note: "") }, then: onDone)
+                    }
+                } else {
+                    Text("Approving locks this time so it can’t be changed.").foregroundStyle(Color.tallySecondary)
+                    Spacer()
+                    Button("Return…") { isReturning = true }
+                    PrimaryButton("Approve") {
+                        changes.run(store, { try await $0.approveWeek(week.weekStartDate, memberID: week.memberID) }, then: onDone)
+                    }
                 }
             }
             .disabled(changes.isWorking || store.isOffline)
@@ -406,7 +423,7 @@ struct ReviewWeekView: View {
                 changes.run(store, { try await $0.returnWeek(week.weekStartDate, memberID: week.memberID, note: note) }, then: onDone)
             }
         } message: {
-            Text("They’ll be able to edit their time and submit it again.")
+            Text("They’ll see your note and can submit the week again.")
         }
     }
 }

@@ -54,6 +54,20 @@ struct ResolvedRates {
 }
 
 extension WorkspaceRepository {
+    /// Approving a week locks all seven days, including the empty ones.
+    static func requireOpenWeek(_ db: Database, workspaceID: String, memberID: String, date: String) throws {
+        let isApproved = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (
+                SELECT 1 FROM timesheet_weeks
+                WHERE workspace_id = ? AND member_id = ? AND status = 'approved'
+                  AND ? BETWEEN week_start_date AND date(week_start_date, '+6 days')
+            )
+            """, arguments: [workspaceID, memberID, date]) ?? false
+        if isApproved {
+            throw TallyUserError("That week was already approved. An admin can withdraw the approval.")
+        }
+    }
+
     /// Saves an edited entry and its time. Spans missing from the edit are removed.
     public func updateEntry(workspace: Workspace, entryID: String, edit: TimeEntryEdit, now: Date = Date()) throws {
         if edit.spans.contains(where: { ($0.end ?? now) < $0.start }) {
@@ -65,6 +79,9 @@ extension WorkspaceRepository {
             guard var entry = try TimeEntry.fetchOne(db, key: entryID), entry.deletedAt == nil else { return }
             guard !entry.isLocked else {
                 throw TallyUserError("This entry is locked because it was already approved or invoiced.")
+            }
+            if edit.entryDate != entry.entryDate {
+                try Self.requireOpenWeek(db, workspaceID: workspace.id, memberID: entry.memberID, date: edit.entryDate)
             }
             let rates = try Self.resolveRates(
                 db, workspaceID: workspace.id, memberID: entry.memberID, projectID: edit.projectID,

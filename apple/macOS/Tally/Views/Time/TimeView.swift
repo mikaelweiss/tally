@@ -24,10 +24,7 @@ struct TimeView: View {
     @State private var errorMessage: String?
     @State private var isSubmitting = false
 
-    private var isWeekClosed: Bool {
-        guard let sheet = store.selectedTimesheet else { return false }
-        return sheet.status != .open
-    }
+    private var isWeekClosed: Bool { store.selectedTimesheet?.status == .approved }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -147,8 +144,7 @@ struct TimeView: View {
         HStack(spacing: 10) {
             switch store.selectedTimesheet?.status ?? .open {
             case .submitted:
-                Image(systemName: "lock.fill")
-                Text("You submitted this week. It’s waiting for approval.")
+                Text("You submitted this week. You can change it until it’s approved.")
                 Spacer()
             case .approved:
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.tallySuccess)

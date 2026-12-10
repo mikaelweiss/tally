@@ -126,6 +126,46 @@ func TestFinishedTimeNeverDisturbsTheRunningTimer(t *testing.T) {
 	}
 }
 
+func TestAWeekStaysEditableUntilItIsApproved(t *testing.T) {
+	f := newFixture(t)
+	save := func(mutID, id, date, notes string) any {
+		res := f.mutate(f.token, mutID, "entry.upsert", map[string]any{"id": id, "project_id": f.projectID, "task_id": f.taskID, "entry_date": date, "notes": notes})
+		if res["status"] == "applied" {
+			return "applied"
+		}
+		return res["code"]
+	}
+	f.addEntry(f.token, "monday", "2026-12-07")
+	f.addEntry(f.token, "next-week", "2026-12-14")
+
+	f.must(http.StatusOK, "POST", "/timesheets/2026-12-07/submit", f.token, nil)
+	if got := save("m1", "monday", "2026-12-07", "fixed"); got != "applied" {
+		t.Errorf("edit a submitted week: %v", got)
+	}
+	if got := save("m2", "tuesday", "2026-12-08", ""); got != "applied" {
+		t.Errorf("add to a submitted week: %v", got)
+	}
+
+	f.must(http.StatusOK, "POST", "/timesheets/2026-12-07/approve", f.token, map[string]any{"member_id": f.adminID})
+	if got := save("m3", "monday", "2026-12-07", "again"); got != "entry_locked" {
+		t.Errorf("edit an approved week: %v", got)
+	}
+	if got := save("m4", "sunday", "2026-12-13", ""); got != "week_approved" {
+		t.Errorf("add to an approved week: %v", got)
+	}
+	if got := save("m5", "next-week", "2026-12-13", ""); got != "week_approved" {
+		t.Errorf("move time into an approved week: %v", got)
+	}
+	if got := save("m6", "next-week", "2026-12-14", "open"); got != "applied" {
+		t.Errorf("edit the week after an approved one: %v", got)
+	}
+
+	f.must(http.StatusOK, "POST", "/timesheets/2026-12-07/return", f.token, map[string]any{"member_id": f.adminID})
+	if got := save("m7", "sunday", "2026-12-13", ""); got != "applied" {
+		t.Errorf("add after approval was withdrawn: %v", got)
+	}
+}
+
 func TestAssigningSomeoneDeliversTheExistingProject(t *testing.T) {
 	f := newFixture(t)
 	token, memberID := f.invite("Dana")

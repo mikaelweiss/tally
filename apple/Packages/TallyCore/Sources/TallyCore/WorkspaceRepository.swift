@@ -371,6 +371,7 @@ public struct WorkspaceRepository: Sendable {
         var createdEntry: TimeEntry?
 
         try db.queue.write { db in
+            try Self.requireOpenWeek(db, workspaceID: workspace.id, memberID: workspace.currentMemberID, date: entryDate)
             let rates = try Self.resolveRates(db, workspaceID: workspace.id, memberID: workspace.currentMemberID, projectID: projectID, taskID: taskID, entryDate: entryDate, nonBillable: nonBillable)
             let entry = TimeEntry(
                 workspaceID: workspace.id,

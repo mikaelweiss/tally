@@ -706,6 +706,19 @@ func (s *Server) ensureProjectAccessTx(ctx context.Context, tx *sql.Tx, mc membe
 	return nil
 }
 
+// weekApprovedTx reports whether a date falls in a week that was approved for the member. Approval locks all seven days, including the empty ones.
+func weekApprovedTx(ctx context.Context, tx *sql.Tx, workspaceID, memberID, date string) (bool, error) {
+	var approved bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM timesheet_weeks
+			WHERE workspace_id = ? AND member_id = ? AND status = 'approved'
+			  AND ? BETWEEN week_start_date AND date(week_start_date, '+6 days')
+		)
+	`, workspaceID, memberID, date).Scan(&approved)
+	return approved, err
+}
+
 func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberContext, mutID string, raw json.RawMessage, now string) mutationResult {
 	var p struct {
 		ID          string `json:"id"`
@@ -722,12 +735,12 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "forbidden_project", Message: "You are not assigned to this project."}
 	}
 
-	var existingMember, lockedReason string
+	var existingMember, existingDate, lockedReason string
 	var existingNonBillable int
-	var invoiceID sql.NullString
+	var invoiceID, deletedAt sql.NullString
 	err := tx.QueryRowContext(ctx, `
-		SELECT member_id, locked_reason, invoice_id, non_billable FROM time_entries WHERE id = ? AND workspace_id = ?
-	`, p.ID, mc.WorkspaceID).Scan(&existingMember, &lockedReason, &invoiceID, &existingNonBillable)
+		SELECT member_id, entry_date, locked_reason, invoice_id, non_billable, deleted_at FROM time_entries WHERE id = ? AND workspace_id = ?
+	`, p.ID, mc.WorkspaceID).Scan(&existingMember, &existingDate, &lockedReason, &invoiceID, &existingNonBillable, &deletedAt)
 	targetMemberID := mc.MemberID
 	if err == nil {
 		if existingMember != mc.MemberID && mc.Role != "admin" {
@@ -739,6 +752,17 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 		targetMemberID = existingMember
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not read entry."}
+	}
+
+	// An entry an admin unlocked stays editable in its approved week, so only time arriving in the week is checked.
+	if deletedAt.Valid || existingDate != p.EntryDate {
+		approved, err := weekApprovedTx(ctx, tx, mc.WorkspaceID, targetMemberID, p.EntryDate)
+		if err != nil {
+			return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save entry."}
+		}
+		if approved {
+			return mutationResult{MutationID: mutID, Status: "rejected", Code: "week_approved", Message: "That week was already approved. An admin can withdraw the approval."}
+		}
 	}
 
 	billable, billRate, costRate, err := resolveEntryRatesTx(ctx, tx, mc.WorkspaceID, targetMemberID, p.ProjectID, p.TaskID, p.EntryDate)

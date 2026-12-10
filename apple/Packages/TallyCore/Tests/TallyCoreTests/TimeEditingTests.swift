@@ -143,3 +143,21 @@ func nonsenseDurationsAreRefused(text: String) {
     }
     #expect(!html.contains("SQL") && !html.contains("<b>Smith"))
 }
+
+@Test func onlyApprovedWeeksRefuseNewTime() throws {
+    let s = try Studio(shared: true)
+    func add(_ date: String) throws -> TimeEntry {
+        try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: date, notes: "", initialMinutes: 60)
+    }
+    var week = TimesheetWeek(id: "week", workspaceID: s.ws.id, memberID: s.ws.currentMemberID, weekStartDate: "2026-12-07", status: .submitted)
+    try s.db.queue.write { try week.insert($0) }
+    _ = try add("2026-12-13")
+
+    week.status = .approved
+    try s.db.queue.write { try week.update($0) }
+    #expect(throws: TallyUserError.self) { try add("2026-12-13") }
+    let later = try add("2026-12-14")
+    var edit = TimeEntryEdit(try s.entry(later.id))
+    edit.entryDate = "2026-12-07"
+    #expect(throws: TallyUserError.self) { try s.repo.updateEntry(workspace: s.ws, entryID: later.id, edit: edit) }
+}

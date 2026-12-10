@@ -87,6 +87,10 @@ final class AppStore {
         timesheetWeeks.filter { $0.status == .submitted }
     }
 
+    var approvedWeeks: [TimesheetWeek] {
+        timesheetWeeks.filter { $0.status == .approved }.sorted { $0.weekStartDate > $1.weekStartDate }
+    }
+
     /// What to suggest for a new entry.
     var mostRecentEntry: TimeEntryDetail? {
         guard let ws = currentWorkspace else { return nil }

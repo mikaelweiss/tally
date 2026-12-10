@@ -154,12 +154,12 @@ final class MobileStore {
         activeTimer = try? repo.activeTimer(workspaceID: ws.id, memberID: ws.currentMemberID)
     }
 
-    /// Weeks that were submitted or approved can't change.
+    /// Approving a week locks it.
     func isWeekClosed(_ date: Date) -> Bool {
         guard let ws = currentWorkspace else { return false }
         let start = DateFormatting.ymd(DateFormatting.weekStart(for: date, weekStartDay: ws.weekStartDay))
         return ((try? repo.listTimesheetWeeks(workspaceID: ws.id)) ?? []).contains {
-            $0.memberID == ws.currentMemberID && $0.weekStartDate == start && $0.status != .open
+            $0.memberID == ws.currentMemberID && $0.weekStartDate == start && $0.status == .approved
         }
     }
 
