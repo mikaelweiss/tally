@@ -33,6 +33,8 @@ public struct InviteLink: Sendable, Equatable {
 
 public enum TallyCloud {
     public static let url = URL(string: "https://tally.weisssolutions.org")!
+    public static let privacy = url.appending(path: "privacy/")
+    public static let terms = url.appending(path: "terms/")
 
     public static func mode(for server: URL) -> WorkspaceConnectionMode {
         server.host() == url.host() ? .cloud : .selfHosted

@@ -112,6 +112,11 @@ struct SettingsScreen: View {
                             .foregroundStyle(Color.tallySecondary)
                     }
                     Section {
+                        Link("Privacy Policy", destination: TallyCloud.privacy)
+                        Link("Terms of Service", destination: TallyCloud.terms)
+                    }
+                    .foregroundStyle(Color.tallyAccent)
+                    Section {
                         LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                     }
                 }

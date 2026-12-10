@@ -79,6 +79,8 @@ struct TallyApp: App {
             }
             CommandGroup(replacing: .help) {
                 Link("Tally Website", destination: TallyCloud.url)
+                Link("Privacy Policy", destination: TallyCloud.privacy)
+                Link("Terms of Service", destination: TallyCloud.terms)
                 Link("Source Code", destination: URL(string: "https://github.com/mikaelweiss/tally")!)
             }
         }
