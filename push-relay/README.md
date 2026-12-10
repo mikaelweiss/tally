@@ -6,11 +6,10 @@ Servers use it unless they run with `--push-relay-url=""`.
 
 ## Set the key
 
-Create a Production APNs key for `org.weisssolutions.tally` at <https://developer.apple.com/account/resources/authkeys/list>. Then, in this folder:
+The relay uses the "Tally Relay Production" key (`Y69C5LSWNY`), which only works for Tally. Download it at <https://developer.apple.com/account/resources/authkeys/list>. Apple allows one download, so keep a private copy. Then, in this folder:
 
 ```bash
-wrangler secret put APNS_KEY < ~/Downloads/AuthKey_<key ID>.p8
-wrangler secret put APNS_KEY_ID
+wrangler secret put APNS_KEY < ~/Downloads/AuthKey_Y69C5LSWNY.p8
 ```
 
 ## Test and deploy

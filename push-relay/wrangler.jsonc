@@ -6,7 +6,8 @@
   "observability": { "enabled": true },
   "vars": {
     "TEAM_ID": "976SMHMA6R",
-    "BUNDLE_ID": "org.weisssolutions.tally"
+    "BUNDLE_ID": "org.weisssolutions.tally",
+    "APNS_KEY_ID": "Y69C5LSWNY"
   },
   "ratelimits": [
     { "name": "LIMITER", "namespace_id": "4811", "simple": { "limit": 600, "period": 60 } },
