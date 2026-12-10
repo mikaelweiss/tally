@@ -8,6 +8,9 @@ on:
 env:
   APP_NAME: "Tally"
 
+permissions:
+  contents: write
+
 jobs:
   build-and-release:
     runs-on: [self-hosted, macOS, ARM64]
@@ -90,29 +93,30 @@ jobs:
       - name: Sign update with Sparkle EdDSA and publish release
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           curl -L "https://github.com/sparkle-project/Sparkle/releases/download/2.9.1/Sparkle-2.9.1.tar.xz" -o "$RUNNER_TEMP/sparkle.tar.xz"
           mkdir -p "$RUNNER_TEMP/sparkle"
           tar xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
           SIGNATURE=$(echo -n "$SPARKLE_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" "$RUNNER_TEMP/Tally.dmg" --ed-key-file -)
-          VERSION="${GITHUB_REF_NAME#macos-v}"
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#macos-v}"
           BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$RUNNER_TEMP/export/$APP_NAME.app/Contents/Info.plist")
           DMG_SIZE=$(stat -f%z "$RUNNER_TEMP/Tally.dmg")
-          gh release create "v${VERSION}" "$RUNNER_TEMP/Tally.dmg#Tally.dmg" \
-            --repo mikaelweiss/tally-releases \
+          gh release create "$TAG" "$RUNNER_TEMP/Tally.dmg#Tally.dmg" \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "Tally ${VERSION}" \
             --notes "Tally ${VERSION}" \
             --latest
-          git clone "https://x-access-token:${GH_TOKEN}@github.com/mikaelweiss/tally-releases.git" "$RUNNER_TEMP/tally-releases"
-          DOWNLOAD_URL="https://github.com/mikaelweiss/tally-releases/releases/download/v${VERSION}/Tally.dmg"
-          python3 scripts/append-appcast.py "$RUNNER_TEMP/tally-releases/appcast.xml" "$VERSION" "$BUILD" "$DMG_SIZE" "$DOWNLOAD_URL" "$SIGNATURE"
-          cd "$RUNNER_TEMP/tally-releases"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Tally.dmg"
+          git fetch origin main
+          git checkout -B main origin/main
+          python3 scripts/append-appcast.py appcast.xml "$VERSION" "$BUILD" "$DMG_SIZE" "$DOWNLOAD_URL" "$SIGNATURE"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add appcast.xml
-          git commit -m "Update appcast for v${VERSION}"
-          git push
+          git commit -m "Update appcast for ${TAG}"
+          git push origin main
 
       - name: Clean up signing material
         if: always()

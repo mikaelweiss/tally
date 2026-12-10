@@ -29,7 +29,7 @@
 		<string>_ssh._tcp</string>
 	</array>
 	<key>SUFeedURL</key>
-	<string>https://mikaelweiss.github.io/tally-releases/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/mikaelweiss/tally/main/appcast.xml</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 </dict>

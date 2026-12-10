@@ -29,7 +29,7 @@ else:
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>Tally Updates</title>
-    <link>https://mikaelweiss.github.io/tally-releases/</link>
+    <link>https://tally.weisssolutions.org/</link>
     <description>Tally macOS update feed.</description>
     <language>en</language>
 {item}
