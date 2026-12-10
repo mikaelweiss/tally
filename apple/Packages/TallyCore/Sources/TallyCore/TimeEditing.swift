@@ -220,14 +220,14 @@ extension WorkspaceRepository {
 
     static func enqueueEntry(_ db: Database, _ entry: TimeEntry, at createdAt: String) throws {
         struct Payload: Encodable {
-            let id, project_id, task_id, entry_date, notes: String
+            let id, project_id, task_id, entry_date, notes, created_at: String
             let non_billable: Bool
         }
         try enqueue(
             db, workspaceID: entry.workspaceID, type: "entry.upsert", entityID: entry.id,
             payload: Payload(
                 id: entry.id, project_id: entry.projectID, task_id: entry.taskID,
-                entry_date: entry.entryDate, notes: entry.notes, non_billable: entry.nonBillable
+                entry_date: entry.entryDate, notes: entry.notes, created_at: entry.createdAt, non_billable: entry.nonBillable
             ),
             at: createdAt
         )

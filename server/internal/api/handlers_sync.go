@@ -121,6 +121,7 @@ type syncTimeEntry struct {
 	Notes             string  `json:"notes"`
 	Billable          bool    `json:"billable"`
 	NonBillable       bool    `json:"non_billable"`
+	CreatedAt         string  `json:"created_at"`
 	BillableRateCents int64   `json:"billable_rate_cents"`
 	CostRateCents     int64   `json:"cost_rate_cents"`
 	InvoiceID         *string `json:"invoice_id,omitempty"`
@@ -430,7 +431,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	entries := make([]syncTimeEntry, 0)
 	visibleEntries := map[string]bool{}
 	entryQuery := `
-		SELECT id, member_id, project_id, task_id, entry_date, notes, billable, non_billable,
+		SELECT id, member_id, project_id, task_id, entry_date, notes, billable, non_billable, created_at,
 		       billable_rate_cents, cost_rate_cents, invoice_id, locked_reason, sync_seq, deleted_at
 		FROM time_entries WHERE workspace_id = ? AND sync_seq > ?`
 	entryArgs := []any{mc.WorkspaceID, since}
@@ -443,7 +444,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 			e := syncTimeEntry{WorkspaceID: mc.WorkspaceID}
 			var bill, nonBill int
 			var invID, del sql.NullString
-			if err := eRows.Scan(&e.ID, &e.MemberID, &e.ProjectID, &e.TaskID, &e.EntryDate, &e.Notes, &bill, &nonBill,
+			if err := eRows.Scan(&e.ID, &e.MemberID, &e.ProjectID, &e.TaskID, &e.EntryDate, &e.Notes, &bill, &nonBill, &e.CreatedAt,
 				&e.BillableRateCents, &e.CostRateCents, &invID, &e.LockedReason, &e.SyncSeq, &del); err == nil {
 				e.Billable = bill == 1
 				e.NonBillable = nonBill == 1
@@ -719,6 +720,14 @@ func weekApprovedTx(ctx context.Context, tx *sql.Tx, workspaceID, memberID, date
 	return approved, err
 }
 
+// createdAt is when a device says it made an entry, which can be long before it syncs.
+func createdAt(claimed, now string) string {
+	if _, err := time.Parse(time.RFC3339, claimed); err != nil {
+		return now
+	}
+	return claimed
+}
+
 func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberContext, mutID string, raw json.RawMessage, now string) mutationResult {
 	var p struct {
 		ID          string `json:"id"`
@@ -727,6 +736,7 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 		EntryDate   string `json:"entry_date"`
 		Notes       string `json:"notes"`
 		NonBillable *bool  `json:"non_billable"`
+		CreatedAt   string `json:"created_at"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" || p.ProjectID == "" || p.TaskID == "" || len(p.EntryDate) != 10 {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_payload", Message: "Entry is missing required fields."}
@@ -783,8 +793,8 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, non_billable, billable_rate_cents, cost_rate_cents, sync_seq, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, non_billable, billable_rate_cents, cost_rate_cents, sync_seq, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			project_id = excluded.project_id,
 			task_id = excluded.task_id,
@@ -797,7 +807,7 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 			deleted_at = NULL,
 			sync_seq = excluded.sync_seq,
 			updated_at = excluded.updated_at
-	`, p.ID, mc.WorkspaceID, targetMemberID, p.ProjectID, p.TaskID, p.EntryDate, p.Notes, boolToInt(billable), boolToInt(nonBillable), billRate, costRate, seq, now)
+	`, p.ID, mc.WorkspaceID, targetMemberID, p.ProjectID, p.TaskID, p.EntryDate, p.Notes, boolToInt(billable), boolToInt(nonBillable), billRate, costRate, seq, createdAt(p.CreatedAt, now), now)
 	if err != nil {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save entry."}
 	}

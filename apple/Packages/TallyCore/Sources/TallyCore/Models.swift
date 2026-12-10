@@ -553,6 +553,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
     public var costRateCents: Int64
     public var invoiceID: String?
     public var lockedReason: LockedReason
+    public var createdAt: String
     public var syncSeq: Int64
     public var deletedAt: String?
 
@@ -578,6 +579,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         costRateCents: Int64 = 0,
         invoiceID: String? = nil,
         lockedReason: LockedReason = .none,
+        createdAt: String = "",
         syncSeq: Int64 = 0,
         deletedAt: String? = nil
     ) {
@@ -594,11 +596,12 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         self.costRateCents = costRateCents
         self.invoiceID = invoiceID
         self.lockedReason = lockedReason
+        self.createdAt = createdAt
         self.syncSeq = syncSeq
         self.deletedAt = deletedAt
     }
 
-    /// Servers that predate `non_billable` leave it out.
+    /// Servers that predate `non_billable` and `created_at` leave them out.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -614,6 +617,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         costRateCents = try c.decode(Int64.self, forKey: .costRateCents)
         invoiceID = try c.decodeIfPresent(String.self, forKey: .invoiceID)
         lockedReason = try c.decode(LockedReason.self, forKey: .lockedReason)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         syncSeq = try c.decode(Int64.self, forKey: .syncSeq)
         deletedAt = try c.decodeIfPresent(String.self, forKey: .deletedAt)
     }
@@ -630,6 +634,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         case costRateCents = "cost_rate_cents"
         case invoiceID = "invoice_id"
         case lockedReason = "locked_reason"
+        case createdAt = "created_at"
         case syncSeq = "sync_seq"
         case deletedAt = "deleted_at"
     }

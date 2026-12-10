@@ -34,6 +34,15 @@ extension View {
     }
 }
 
+#if os(macOS)
+extension View {
+    /// One shape and height for every button outside a toolbar. The system draws smaller sizes with square corners.
+    public func tallyButtons() -> some View {
+        buttonBorderShape(.capsule).controlSize(.large)
+    }
+}
+#endif
+
 /// The main action on a screen.
 public struct PrimaryButton: View {
     private let title: LocalizedStringKey

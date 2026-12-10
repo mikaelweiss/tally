@@ -678,6 +678,7 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			Notes             string  `json:"notes"`
 			Billable          bool    `json:"billable"`
 			NonBillable       bool    `json:"non_billable"`
+			CreatedAt         string  `json:"created_at"`
 			BillableRateCents int64   `json:"billable_rate_cents"`
 			CostRateCents     int64   `json:"cost_rate_cents"`
 			InvoiceID         *string `json:"invoice_id"`
@@ -840,10 +841,10 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, non_billable,
-			                          billable_rate_cents, cost_rate_cents, invoice_id, locked_reason, sync_seq, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                          billable_rate_cents, cost_rate_cents, invoice_id, locked_reason, sync_seq, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, te.ID, wsID, memberID, te.ProjectID, te.TaskID, te.EntryDate, te.Notes, boolToInt(te.Billable), boolToInt(te.NonBillable),
-			te.BillableRateCents, te.CostRateCents, te.InvoiceID, te.LockedReason, seq, now); err != nil {
+			te.BillableRateCents, te.CostRateCents, te.InvoiceID, te.LockedReason, seq, createdAt(te.CreatedAt, now), now); err != nil {
 			writeError(w, http.StatusBadRequest, "import_failed", "Could not import time entries.")
 			return
 		}

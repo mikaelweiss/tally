@@ -144,6 +144,37 @@ func nonsenseDurationsAreRefused(text: String) {
     #expect(!html.contains("SQL") && !html.contains("<b>Smith"))
 }
 
+@Test func invoicesShowTheTaxRateEvenWhenItRoundsToNothing() {
+    let invoice = Invoice(workspaceID: "w", clientID: "c", invoiceNumber: "INV-1", issueDate: "2026-12-01", dueDate: "2026-12-31", taxPercentBps: 850, subtotalCents: 5, taxCents: 0, totalCents: 5)
+    let html = ExportRenderer.renderInvoiceHTML(invoice: invoice, lines: [], client: Client(workspaceID: "w", name: "Smith"), business: BusinessProfile(companyName: "Weiss"))
+    #expect(html.contains("8.5%"))
+}
+
+@Test(arguments: [("8.5", 850), ("8.5%", 850), ("10", 1000), ("0.125", 13)])
+func percentagesReadWhatPeopleType(text: String, bps: Int64) {
+    #expect(Percent.bps(text) == bps)
+}
+
+@Test(arguments: ["", "%", "abc", "1.2.3", "140"])
+func percentagesRefuseAnythingElse(text: String) {
+    #expect(Percent.bps(text) == nil)
+}
+
+@Test func startingATimerAgainLeavesTheEntryWhereItWas() throws {
+    let s = try Studio(shared: true)
+    let noon = try #require(DateFormatting.parseISO("2026-12-09T19:00:00Z"))
+    func add(_ notes: String, minutes: Int64?, after offset: TimeInterval) throws -> TimeEntry {
+        try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-09", notes: notes, initialMinutes: minutes, startImmediately: minutes == nil, now: noon + offset)
+    }
+    let first = try add("first", minutes: nil, after: 0)
+    _ = try add("second", minutes: nil, after: 60)
+    _ = try add("earlier today, added last", minutes: 240, after: 120)
+    _ = try LocalSyncStore(db: s.db).startTimer(workspaceID: s.ws.id, entryID: first.id, startedAt: noon + 180, enqueueOutbox: true)
+
+    let day = try s.repo.entries(workspaceID: s.ws.id, fromDate: "2026-12-09", toDate: "2026-12-09").inOrderMade
+    #expect(day.map(\.entry.notes) == ["first", "second", "earlier today, added last"])
+}
+
 @Test func onlyApprovedWeeksRefuseNewTime() throws {
     let s = try Studio(shared: true)
     func add(_ date: String) throws -> TimeEntry {

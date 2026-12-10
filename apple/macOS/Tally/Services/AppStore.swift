@@ -191,7 +191,7 @@ final class AppStore {
     func refreshWeekAndDay() {
         guard let ws = currentWorkspace else { return }
         let ymd = DateFormatting.ymd(selectedDate)
-        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).newestFirst
+        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).inOrderMade
         if let wk = try? repo.weekTotals(workspaceID: ws.id, memberID: ws.currentMemberID, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
             weekDays = wk.days
             weekTotalMinutes = wk.totalMinutes

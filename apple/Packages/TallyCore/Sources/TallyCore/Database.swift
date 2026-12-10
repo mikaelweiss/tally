@@ -230,6 +230,16 @@ public final class TallyDatabase: Sendable {
                 t.add(column: "non_billable", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("v3_entry_created_at") { db in
+            try db.alter(table: "time_entries") { t in
+                t.add(column: "created_at", .text).notNull().defaults(to: "")
+            }
+            try db.execute(sql: """
+                UPDATE time_entries SET created_at = COALESCE(
+                    (SELECT MIN(started_at) FROM time_segments WHERE time_entry_id = time_entries.id AND deleted_at IS NULL), ''
+                )
+                """)
+        }
         return migrator
     }
 }

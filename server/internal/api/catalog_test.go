@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/mikaelweiss/tally/server/internal/api"
 )
@@ -88,6 +89,24 @@ func TestRateChangesReachUnlockedTimeOnly(t *testing.T) {
 	f.must(http.StatusOK, "PATCH", "/tasks/"+f.taskID, f.token, map[string]any{"default_billable": false})
 	if f.changes(f.token, "time_entries", "0")["open"]["billable"] != false {
 		t.Error("time on a task that stops being billable should follow it")
+	}
+}
+
+func TestEntriesKeepWhenTheyWereMade(t *testing.T) {
+	f := newFixture(t)
+	const made = "2026-12-08T15:04:05.123Z"
+	entry := map[string]any{"id": "offline", "project_id": f.projectID, "task_id": f.taskID, "entry_date": "2026-12-08", "created_at": made}
+	f.mutate(f.token, "create", "entry.upsert", entry)
+	entry["notes"], entry["created_at"] = "edited", "2026-12-09T09:00:00Z"
+	f.mutate(f.token, "edit", "entry.upsert", entry)
+	f.addEntry(f.token, "older-app", "2026-12-08")
+
+	entries := f.changes(f.token, "time_entries", "0")
+	if got := entries["offline"]["created_at"]; got != made {
+		t.Errorf("created_at = %v, want %v", got, made)
+	}
+	if _, err := time.Parse(time.RFC3339, entries["older-app"]["created_at"].(string)); err != nil {
+		t.Errorf("an app that doesn't send created_at should get the server's time: %v", err)
 	}
 }
 

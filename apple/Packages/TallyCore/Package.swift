@@ -19,7 +19,8 @@ let package = Package(
             name: "TallyCore",
             dependencies: [
                 .product(name: "GRDB", package: "GRDB.swift"),
-            ]
+            ],
+            resources: [.copy("Resources/tally-mark.svg")]
         ),
         .target(
             name: "TallyUI",

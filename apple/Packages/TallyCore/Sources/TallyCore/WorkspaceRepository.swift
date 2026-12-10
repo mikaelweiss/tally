@@ -14,6 +14,10 @@ public struct TimeEntryDetail: Sendable, Equatable, Identifiable {
         segments.first(where: \.isRunning)
     }
 
+    fileprivate var madeAt: String {
+        entry.createdAt.isEmpty ? segments.first?.startedAt ?? "" : entry.createdAt
+    }
+
     public func totalMinutes(asOf now: Date = Date()) -> Int64 {
         let seconds = segments.reduce(0.0) { acc, seg in
             guard seg.deletedAt == nil, let start = DateFormatting.parseISO(seg.startedAt) else { return acc }
@@ -25,12 +29,9 @@ public struct TimeEntryDetail: Sendable, Equatable, Identifiable {
 }
 
 extension [TimeEntryDetail] {
-    /// The running timer, then whatever was worked on most recently.
-    public var newestFirst: [TimeEntryDetail] {
-        sorted { a, b in
-            if (a.runningSegment != nil) != (b.runningSegment != nil) { return a.runningSegment != nil }
-            return (a.segments.last?.startedAt ?? "") > (b.segments.last?.startedAt ?? "")
-        }
+    /// The order entries were made in. Starting, stopping, and editing never move an entry.
+    public var inOrderMade: [TimeEntryDetail] {
+        sorted { a, b in (a.madeAt, a.id) < (b.madeAt, b.id) }
     }
 }
 
@@ -392,7 +393,8 @@ public struct WorkspaceRepository: Sendable {
                 billable: rates.billable,
                 nonBillable: nonBillable,
                 billableRateCents: rates.billableCents,
-                costRateCents: rates.costCents
+                costRateCents: rates.costCents,
+                createdAt: nowStr
             )
             try entry.insert(db)
             createdEntry = entry

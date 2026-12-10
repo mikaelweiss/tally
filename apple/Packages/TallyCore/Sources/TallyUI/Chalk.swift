@@ -51,7 +51,7 @@ public struct TallyDrawing: View {
     }
 }
 
-/// One chalk mark for each hour. Every fifth crosses the four before it, and the hour in progress is drawn as far as it has gotten.
+/// One chalk mark for each hour. Every fifth crosses the four before it, and the hour in progress is a faint mark that fills up.
 public struct HourMarks: View {
     private let minutes: Int64
     private let height: CGFloat
@@ -109,14 +109,16 @@ private struct MarkGroupView: View {
         ZStack(alignment: .topLeading) {
             ForEach(1...group.count, id: \.self) { index in
                 let drawn = index == group.count ? max(0.12, group.lastFraction) : 1
-                mark(index)
-                    .mask(alignment: index == 5 ? .leading : .bottom) {
+                ZStack {
+                    if drawn < 1 { mark(index).opacity(0.3) }
+                    mark(index).mask(alignment: index == 5 ? .leading : .bottom) {
                         Rectangle().frame(
                             width: index == 5 ? 52 * scale * drawn : nil,
                             height: index == 5 ? nil : height * drawn
                         )
                     }
-                    .foregroundStyle(index == 5 ? AnyShapeStyle(tint) : AnyShapeStyle(.foreground))
+                }
+                .foregroundStyle(index == 5 ? AnyShapeStyle(tint) : AnyShapeStyle(.foreground))
             }
         }
         .offset(x: -5.5 * scale)

@@ -63,6 +63,20 @@ extension WorkspaceRepository {
     }
 }
 
+/// Percentages kept as hundredths of a percent, so 8.5% is 850.
+public enum Percent {
+    /// Reads what people type for a percentage, such as `8.5` or `8.5%`.
+    public static func bps(_ text: String) -> Int64? {
+        let digits = text.filter { $0.isNumber || $0 == "." }
+        guard !digits.isEmpty, let value = Double(digits), value <= 100 else { return nil }
+        return Int64((value * 100).rounded())
+    }
+
+    public static func format(bps: Int64) -> String {
+        "\((Double(bps) / 100).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))))%"
+    }
+}
+
 public enum Money {
     /// Reads what people type for an amount, such as `$1,250.50`.
     public static func cents(_ text: String) -> Int64? {

@@ -1,6 +1,8 @@
 import Foundation
 
 public enum ExportRenderer {
+    private static let tallyMark = Bundle.module.url(forResource: "tally-mark", withExtension: "svg").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+
     /// Renders a minimalist print-ready HTML invoice for WKWebView.createPDF on macOS.
     public static func renderInvoiceHTML(
         invoice: Invoice,
@@ -32,15 +34,15 @@ public enum ExportRenderer {
             <tr><td>\(esc(String(parts.first ?? "")))\(notes)</td><td class="n">\(TimeMath.formatHM(minutes: line.quantityMinutes))</td><td class="n">\(money(line.unitRateCents))</td><td class="n b">\(money(line.amountCents))</td></tr>
             """
         }.joined()
-        let tax = invoice.taxCents > 0
-            ? "<div class=\"sum\"><span>Subtotal</span><span>\(money(invoice.subtotalCents))</span></div><div class=\"sum\"><span>Tax</span><span>\(money(invoice.taxCents))</span></div>"
+        let tax = invoice.taxPercentBps > 0 || invoice.taxCents > 0
+            ? "<div class=\"sum\"><span>Subtotal</span><span>\(money(invoice.subtotalCents))</span></div><div class=\"sum\"><span>Tax\(invoice.taxPercentBps > 0 ? " (\(Percent.format(bps: invoice.taxPercentBps)))" : "")</span><span>\(money(invoice.taxCents))</span></div>"
             : ""
 
         return """
         <!DOCTYPE html>
         <html lang="en"><head><meta charset="utf-8"><style>
           * { box-sizing: border-box; }
-          body { margin: 0; padding: 48px; font: 12px/1.45 -apple-system, "SF Pro Text", sans-serif; color: #1a1b1d; font-variant-numeric: tabular-nums; }
+          body { margin: 0; padding: 48px 48px 72px; font: 12px/1.45 -apple-system, "SF Pro Text", sans-serif; color: #1a1b1d; font-variant-numeric: tabular-nums; }
           .row { display: flex; justify-content: space-between; gap: 16px; }
           .soft { color: #5f6368; font-size: 11px; }
           .name { font-size: 18px; font-weight: 700; }
@@ -60,6 +62,11 @@ public enum ExportRenderer {
           .total { display: flex; justify-content: flex-end; align-items: baseline; gap: 16px; margin-top: 24px; }
           .total .b { font-size: 22px; font-weight: 700; }
           .note { margin-top: 40px; white-space: pre-wrap; }
+          .made { position: absolute; left: 0; right: 0; bottom: 24px; display: flex; justify-content: center; align-items: center; gap: 5px; font-size: 9px; color: #5f6368; }
+          .made b { font-weight: 600; }
+          .made svg { height: 13px; }
+          html { position: relative; min-height: 792px; }
+          ::-webkit-scrollbar { display: none; }
         </style></head><body>
           <div class="row">
             <div><div class="name">\(esc(business.companyName))</div>\(details([business.email, business.address, business.taxID.isEmpty ? "" : "Tax ID \(business.taxID)"]))</div>
@@ -75,6 +82,7 @@ public enum ExportRenderer {
           \(tax)
           <div class="total"><span class="soft">Total due</span><span class="b">\(money(invoice.totalCents))</span></div>
           \(invoice.notes.isEmpty ? "" : "<div class=\"note\">\(esc(invoice.notes))</div>")
+          <div class="made">\(tallyMark)<b>Made with Tally</b> \(TallyCloud.url.host() ?? "")</div>
         </body></html>
         """
     }

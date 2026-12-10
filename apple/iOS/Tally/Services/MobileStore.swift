@@ -146,7 +146,7 @@ final class MobileStore {
     private func loadDayAndWeek() {
         guard let ws = currentWorkspace else { return }
         let ymd = DateFormatting.ymd(selectedDate)
-        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).newestFirst
+        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).inOrderMade
         if let wk = try? repo.weekTotals(workspaceID: ws.id, memberID: ws.currentMemberID, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
             weekDays = wk.days
             weekTotalMinutes = wk.totalMinutes
@@ -155,12 +155,25 @@ final class MobileStore {
     }
 
     /// Approving a week locks it.
-    func isWeekClosed(_ date: Date) -> Bool {
-        guard let ws = currentWorkspace else { return false }
-        let start = DateFormatting.ymd(DateFormatting.weekStart(for: date, weekStartDay: ws.weekStartDay))
-        return ((try? repo.listTimesheetWeeks(workspaceID: ws.id)) ?? []).contains {
-            $0.memberID == ws.currentMemberID && $0.weekStartDate == start && $0.status == .approved
-        }
+    func isWeekClosed(_ date: Date) -> Bool { timesheet(for: date)?.status == .approved }
+
+    /// Where the week with this date is in the approval process. Nothing until it's first submitted.
+    func timesheet(for date: Date) -> TimesheetWeek? {
+        guard let ws = currentWorkspace else { return nil }
+        let start = weekStart(of: date)
+        return (try? repo.listTimesheetWeeks(workspaceID: ws.id))?.first { $0.memberID == ws.currentMemberID && $0.weekStartDate == start }
+    }
+
+    private func weekStart(of date: Date) -> String {
+        DateFormatting.ymd(DateFormatting.weekStart(for: date, weekStartDay: currentWorkspace?.weekStartDay ?? 1))
+    }
+
+    /// Sends the selected week to an admin to approve.
+    func submitWeek() async throws {
+        guard let ws = currentWorkspace else { return }
+        await syncNow()
+        try await WorkspaceCatalog(repo: repo, workspace: ws, api: apiClientForCurrentWorkspace()).submitWeek(weekStart(of: selectedDate))
+        reloadAll()
     }
 
     /// What to suggest for a new entry.
@@ -168,9 +181,9 @@ final class MobileStore {
         guard let ws = currentWorkspace else { return nil }
         let monthAgo = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
         let recent = (try? repo.entries(workspaceID: ws.id, fromDate: DateFormatting.ymd(monthAgo), toDate: DateFormatting.ymd(now), memberID: ws.currentMemberID)) ?? []
-        return recent.newestFirst.first { detail in
-            projects.contains { $0.id == detail.entry.projectID } && tasks.contains { $0.id == detail.entry.taskID }
-        }
+        return recent
+            .filter { detail in projects.contains { $0.id == detail.entry.projectID } && tasks.contains { $0.id == detail.entry.taskID } }
+            .max { ($0.segments.last?.startedAt ?? "") < ($1.segments.last?.startedAt ?? "") }
     }
 
     /// Your hours so far this month, by project.
