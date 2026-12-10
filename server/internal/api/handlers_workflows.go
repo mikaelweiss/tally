@@ -86,6 +86,22 @@ func (s *Server) handleApproveTimesheet(w http.ResponseWriter, r *http.Request, 
 	}
 	defer tx.Rollback()
 
+	// Approving locks every entry, and a locked entry's timer could never be stopped.
+	var running int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM time_segments ts
+		JOIN time_entries te ON te.id = ts.time_entry_id
+		WHERE te.workspace_id = ? AND te.member_id = ? AND te.entry_date >= ? AND te.entry_date <= ?
+		  AND te.deleted_at IS NULL AND ts.ended_at IS NULL AND ts.deleted_at IS NULL
+	`, mc.WorkspaceID, req.MemberID, weekStart, weekEnd).Scan(&running); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not approve timesheet.")
+		return
+	}
+	if running > 0 {
+		writeError(w, http.StatusConflict, "timer_running", "A timer is still running in this week. Approve it after the timer stops.")
+		return
+	}
+
 	now := s.nowRFC3339()
 	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
 	if err != nil {
@@ -254,6 +270,10 @@ func (s *Server) queryUninvoicedBillableEntriesTx(ctx context.Context, tx *sql.T
 		WHERE te.workspace_id = ? AND p.client_id = ?
 		  AND te.billable = 1 AND te.invoice_id IS NULL AND te.deleted_at IS NULL
 		  AND te.entry_date >= ? AND te.entry_date <= ?
+		  AND NOT EXISTS (
+		    SELECT 1 FROM time_segments ts
+		    WHERE ts.time_entry_id = te.id AND ts.ended_at IS NULL AND ts.deleted_at IS NULL
+		  )
 		ORDER BY te.entry_date ASC, te.id ASC
 	`, workspaceID, clientID, fromDate, toDate)
 	if err != nil {

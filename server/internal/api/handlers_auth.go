@@ -580,7 +580,15 @@ func (s *Server) handleRegisterPushDevice(w http.ResponseWriter, r *http.Request
 	if req.Platform == "" {
 		req.Platform = "ios"
 	}
-	if req.ForgottenTimerMinutes <= 0 {
+	if req.ForgottenTimerMinutes < 0 {
+		if _, err := s.store.DB.ExecContext(r.Context(), `DELETE FROM push_devices WHERE device_token = ? AND user_id = ?`, req.DeviceToken, auth.UserID); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "Could not save notification preferences.")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"registered": false})
+		return
+	}
+	if req.ForgottenTimerMinutes == 0 {
 		req.ForgottenTimerMinutes = 240
 	}
 	now := s.nowRFC3339()

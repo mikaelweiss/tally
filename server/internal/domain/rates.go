@@ -206,13 +206,13 @@ func BuildInvoiceLines(entries []BillableEntry, grouping GroupingMode, rounding 
 			desc = e.MemberName
 		case GroupByDetailed:
 			key = "d:" + e.ID
-			desc = fmt.Sprintf("%s — %s (%s)", e.ProjectName, e.TaskName, e.EntryDate)
+			desc = fmt.Sprintf("%s: %s (%s)", e.ProjectName, e.TaskName, e.EntryDate)
 		case GroupByTotal:
 			key = "total"
 			desc = "Professional Services"
 		default: // GroupByTask
 			key = fmt.Sprintf("t:%s:%s:%d", e.ProjectID, e.TaskID, e.BillableRateCents)
-			desc = fmt.Sprintf("%s — %s", e.TaskName, e.ProjectName)
+			desc = fmt.Sprintf("%s: %s", e.ProjectName, e.TaskName)
 		}
 
 		b, ok := buckets[key]

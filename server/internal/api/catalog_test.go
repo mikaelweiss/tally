@@ -118,6 +118,8 @@ func TestFinishedTimeNeverDisturbsTheRunningTimer(t *testing.T) {
 	if res := f.mutate(other, "intrude", "segment.delete", map[string]any{"segment_id": "span"}); res["code"] != "forbidden" {
 		t.Errorf("a member removed someone else's time: %+v", res)
 	}
+	f.must(http.StatusConflict, "POST", "/timesheets/2026-12-07/approve", f.token, map[string]any{"member_id": f.adminID})
+	f.mutate(f.token, "stop", "timer.stop", map[string]any{"segment_id": "live", "ended_at": "2026-12-09T16:00:00Z"})
 	f.must(http.StatusOK, "POST", "/timesheets/2026-12-07/approve", f.token, map[string]any{"member_id": f.adminID})
 	if res := f.mutate(f.token, "late", "segment.delete", map[string]any{"segment_id": "span"}); res["code"] != "entry_locked" {
 		t.Errorf("approved time was removed: %+v", res)
@@ -166,4 +168,31 @@ func TestWorkspaceSettingsAreAdminOnlyAndShared(t *testing.T) {
 
 func jsonNumber(v float64) string {
 	return strconv.FormatInt(int64(v), 10)
+}
+
+func TestTurningRemindersOffForgetsOnlyYourDevice(t *testing.T) {
+	f := newFixture(t)
+	other, _ := f.invite("Dana")
+	register := func(token string, minutes int) {
+		t.Helper()
+		if rec := f.do("POST", "/api/v1/devices/push", token, map[string]any{"device_token": "phone", "forgotten_timer_minutes": minutes}); rec.Code != http.StatusOK {
+			t.Fatalf("register: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := f.store.DB.QueryRow(`SELECT COUNT(*) FROM push_devices`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	register(f.token, 120)
+	register(other, -1)
+	if count() != 1 {
+		t.Fatal("someone else turned off this person's reminders")
+	}
+	register(f.token, -1)
+	if count() != 0 {
+		t.Error("reminders are still on")
+	}
 }
