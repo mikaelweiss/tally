@@ -15,3 +15,5 @@ apple/macOS/Tally/Resources/Binaries/*
 !apple/macOS/Tally/Resources/Binaries/.gitkeep
 push-relay/node_modules/
 push-relay/.wrangler/
+__pycache__/
+*.pyc
