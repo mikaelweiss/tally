@@ -1,7 +1,10 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +133,34 @@ func TestCloudServersCannotBeClaimedWithoutSigningIn(t *testing.T) {
 	c := newCloud(t)
 	if got := c.do("POST", "/api/v1/auth/bootstrap", "", map[string]any{"display_name": "X", "workspace_name": "Y", "email": "victim@example.com"}).Code; got != http.StatusBadRequest {
 		t.Fatalf("bootstrap on a cloud server: %d", got)
+	}
+}
+
+func TestOneVisitorCannotEmailCodesToEveryone(t *testing.T) {
+	c := newCloud(t)
+	sent := 0
+	ask := func(from string) int {
+		sent++
+		req := httptest.NewRequest("POST", "/api/v1/auth/otp/request", strings.NewReader(fmt.Sprintf(`{"email":"person%d@example.com"}`, sent)))
+		req.Header.Set("CF-Connecting-IP", from)
+		rec := httptest.NewRecorder()
+		c.server.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	for i := range 20 {
+		if got := ask(fmt.Sprintf("2001:db8:1:1::%x", i+1)); got != http.StatusOK {
+			t.Fatalf("code %d: %d", i+1, got)
+		}
+	}
+	if got := ask("2001:db8:1:1::ffff"); got != http.StatusTooManyRequests {
+		t.Errorf("a new address on the same network got around the limit: %d", got)
+	}
+	if got := ask("203.0.113.7"); got != http.StatusOK {
+		t.Errorf("someone else was blocked: %d", got)
+	}
+	c.now = c.now.Add(time.Hour + time.Second)
+	if got := ask("2001:db8:1:1::1"); got != http.StatusOK {
+		t.Errorf("still blocked after an hour: %d", got)
 	}
 }

@@ -157,6 +157,11 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.codeLimit.allow(visitor(r), s.clock()) {
+		writeError(w, http.StatusTooManyRequests, "too_many_codes", "Too many codes were requested. Try again in an hour.")
+		return
+	}
+
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not generate a sign-in code.")

@@ -52,6 +52,7 @@ type Server struct {
 	landingFS   fs.FS
 	clock       func() time.Time
 	mux         *http.ServeMux
+	codeLimit   visitorLimit
 }
 
 // NewServer builds an HTTP handler wired to a real SQLite store.
