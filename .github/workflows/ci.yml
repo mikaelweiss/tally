@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Test server with race detector
+        run: go test -race ./...
+
+  tally-core:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apple/Packages/TallyCore
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test TallyCore
+        run: swift test

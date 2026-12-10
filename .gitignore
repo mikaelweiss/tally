@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserdata
+*.xcscmblueprint
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+server/bin/
+server/tally-server
+apple/macOS/Resources/Binaries/
+push-relay/node_modules/
+push-relay/.wrangler/
