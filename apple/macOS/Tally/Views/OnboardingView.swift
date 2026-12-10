@@ -38,6 +38,9 @@ struct OnboardingView: View {
     @State private var serverPort = "8080"
 
     // Cloud OTP fields
+    #if DEBUG
+    @State private var cloudServerURL = "https://tally.weisssolutions.org"
+    #endif
     @State private var cloudEmail = ""
     @State private var cloudCode = ""
     @State private var otpSent = false
@@ -251,6 +254,9 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             Form {
                 Section("Hosted Cloud (tally.weisssolutions.org)") {
+                    #if DEBUG
+                    TextField("Server URL", text: $cloudServerURL, prompt: Text("http://localhost:8080"))
+                    #endif
                     TextField("Email", text: $cloudEmail, prompt: Text("you@company.com"))
                     if otpSent {
                         TextField("6-Digit Code", text: $cloudCode)
@@ -338,13 +344,32 @@ struct OnboardingView: View {
         }
     }
 
+    private var resolvedCloudBaseURL: URL? {
+        #if DEBUG
+        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            return nil
+        }
+        return url
+        #else
+        return URL(string: "https://tally.weisssolutions.org")
+        #endif
+    }
+
     private func sendCloudOTP() {
+        guard let baseURL = resolvedCloudBaseURL else {
+            errorMessage = "Enter a valid server URL."
+            return
+        }
         isWorking = true
         errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
-                let api = TallyAPIClient(baseURL: URL(string: "https://tally.weisssolutions.org")!)
+                let api = TallyAPIClient(baseURL: baseURL)
                 try await api.requestOTP(email: cloudEmail)
                 otpSent = true
             } catch {
@@ -354,12 +379,15 @@ struct OnboardingView: View {
     }
 
     private func verifyCloudOTP() {
+        guard let baseURL = resolvedCloudBaseURL else {
+            errorMessage = "Enter a valid server URL."
+            return
+        }
         isWorking = true
         errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
-                let baseURL = URL(string: "https://tally.weisssolutions.org")!
                 let api = TallyAPIClient(baseURL: baseURL)
                 let res = try await api.verifyOTP(email: cloudEmail, code: cloudCode, displayName: ownerName)
                 let authed = TallyAPIClient(baseURL: baseURL, token: res.token)

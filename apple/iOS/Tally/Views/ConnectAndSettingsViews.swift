@@ -11,6 +11,9 @@ struct ConnectWorkspaceSheet: View {
     let allowDismiss: Bool
 
     @State private var mode: Mode = .choose
+    #if DEBUG
+    @State private var cloudServerURL = "https://tally.weisssolutions.org"
+    #endif
     @State private var email = ""
     @State private var otpCode = ""
     @State private var otpSent = false
@@ -57,6 +60,12 @@ struct ConnectWorkspaceSheet: View {
 
                 case .cloud:
                     Section("Hosted Cloud") {
+                        #if DEBUG
+                        TextField("Server URL", text: $cloudServerURL, prompt: Text("http://192.168.x.x:8080"))
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        #endif
                         TextField("Email", text: $email)
                             .keyboardType(.emailAddress)
                             .textInputAutocapitalization(.never)
@@ -120,12 +129,31 @@ struct ConnectWorkspaceSheet: View {
         if let c = items.first(where: { $0.name == "code" })?.value { inviteCode = c }
     }
 
+    private var resolvedCloudBaseURL: URL? {
+        #if DEBUG
+        let trimmed = cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            return nil
+        }
+        return url
+        #else
+        return URL(string: "https://tally.weisssolutions.org")
+        #endif
+    }
+
     private func requestOTP() {
+        guard let baseURL = resolvedCloudBaseURL else {
+            errorMessage = "Enter a valid server URL."
+            return
+        }
         isWorking = true; errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
-                let api = TallyAPIClient(baseURL: URL(string: "https://tally.weisssolutions.org")!)
+                let api = TallyAPIClient(baseURL: baseURL)
                 try await api.requestOTP(email: email)
                 otpSent = true
             } catch {
@@ -135,11 +163,14 @@ struct ConnectWorkspaceSheet: View {
     }
 
     private func verifyOTP() {
+        guard let baseURL = resolvedCloudBaseURL else {
+            errorMessage = "Enter a valid server URL."
+            return
+        }
         isWorking = true; errorMessage = nil
         Task {
             defer { isWorking = false }
             do {
-                let baseURL = URL(string: "https://tally.weisssolutions.org")!
                 let api = TallyAPIClient(baseURL: baseURL)
                 let res = try await api.verifyOTP(email: email, code: otpCode, displayName: displayName)
                 let authed = TallyAPIClient(baseURL: baseURL, token: res.token)

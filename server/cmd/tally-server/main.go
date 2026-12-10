@@ -41,6 +41,9 @@ func main() {
 		landingFS = web.FS
 		if key := os.Getenv("RESEND_API_KEY"); key != "" {
 			emailSender = email.NewResendSender(key, os.Getenv("RESEND_FROM"))
+		} else {
+			emailSender = email.LogSender{}
+			log.Printf("RESEND_API_KEY not set: sign-in codes will be printed here")
 		}
 	}
 

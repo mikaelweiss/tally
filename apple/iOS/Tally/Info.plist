@@ -26,6 +26,13 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Tally connects to self-hosted or local Tally servers on your network.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Tally uses the camera to scan pairing QR codes from your Mac.</string>
 </dict>
