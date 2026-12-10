@@ -15,5 +15,15 @@
         sparkle:edSignature="FNE4PnAOTOOqXzs5AlaiFIBX9ZNTLy6c0Qqs+UeiwMxV6R9LVfZChdcI3Bco1u0M2VBlfYksTBvWyjFxoFgLBw==" length="28380995"
         type="application/octet-stream"/>
     </item>
+      <item>
+      <title>Version 0.1.1</title>
+      <pubDate>Thu, 10 Dec 2026 08:42:42 +0000</pubDate>
+      <sparkle:version>40</sparkle:version>
+      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+      <enclosure
+        url="https://github.com/mikaelweiss/tally/releases/download/macos-v0.1.1/Tally.dmg"
+        sparkle:edSignature="LuXkWVPYAMQaqk4y44oRhch6tUuva0Q6ZQM+HNCvIl9UwN2R+c9MAQqpdNW+yqrRTYS8fipfKBqrZreyBsCCCg==" length="28384457"
+        type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
