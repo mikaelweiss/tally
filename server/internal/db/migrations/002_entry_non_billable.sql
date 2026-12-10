@@ -1,0 +1,1 @@
+ALTER TABLE time_entries ADD COLUMN non_billable INTEGER NOT NULL DEFAULT 0;

@@ -120,6 +120,7 @@ type syncTimeEntry struct {
 	EntryDate         string  `json:"entry_date"`
 	Notes             string  `json:"notes"`
 	Billable          bool    `json:"billable"`
+	NonBillable       bool    `json:"non_billable"`
 	BillableRateCents int64   `json:"billable_rate_cents"`
 	CostRateCents     int64   `json:"cost_rate_cents"`
 	InvoiceID         *string `json:"invoice_id,omitempty"`
@@ -429,7 +430,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	entries := make([]syncTimeEntry, 0)
 	visibleEntries := map[string]bool{}
 	entryQuery := `
-		SELECT id, member_id, project_id, task_id, entry_date, notes, billable,
+		SELECT id, member_id, project_id, task_id, entry_date, notes, billable, non_billable,
 		       billable_rate_cents, cost_rate_cents, invoice_id, locked_reason, sync_seq, deleted_at
 		FROM time_entries WHERE workspace_id = ? AND sync_seq > ?`
 	entryArgs := []any{mc.WorkspaceID, since}
@@ -440,11 +441,12 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	if eRows, err := s.store.DB.QueryContext(ctx, entryQuery, entryArgs...); err == nil {
 		for eRows.Next() {
 			e := syncTimeEntry{WorkspaceID: mc.WorkspaceID}
-			var bill int
+			var bill, nonBill int
 			var invID, del sql.NullString
-			if err := eRows.Scan(&e.ID, &e.MemberID, &e.ProjectID, &e.TaskID, &e.EntryDate, &e.Notes, &bill,
+			if err := eRows.Scan(&e.ID, &e.MemberID, &e.ProjectID, &e.TaskID, &e.EntryDate, &e.Notes, &bill, &nonBill,
 				&e.BillableRateCents, &e.CostRateCents, &invID, &e.LockedReason, &e.SyncSeq, &del); err == nil {
 				e.Billable = bill == 1
+				e.NonBillable = nonBill == 1
 				if isAdmin && invID.Valid {
 					e.InvoiceID = &invID.String
 				}
@@ -666,6 +668,10 @@ func (s *Server) applySingleMutation(ctx context.Context, mc memberContext, m ou
 		res = s.applyTimerStart(ctx, tx, mc, m.MutationID, m.Payload, now)
 	case "timer.stop":
 		res = s.applyTimerStop(ctx, tx, mc, m.MutationID, m.Payload, now)
+	case "segment.upsert":
+		res = s.applySegmentUpsert(ctx, tx, mc, m.MutationID, m.Payload, now)
+	case "segment.delete":
+		res = s.applySegmentDelete(ctx, tx, mc, m.MutationID, m.Payload, now)
 	default:
 		res = mutationResult{MutationID: m.MutationID, Status: "rejected", Code: "unknown_mutation", Message: "Unsupported sync action."}
 	}
@@ -702,11 +708,12 @@ func (s *Server) ensureProjectAccessTx(ctx context.Context, tx *sql.Tx, mc membe
 
 func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberContext, mutID string, raw json.RawMessage, now string) mutationResult {
 	var p struct {
-		ID        string `json:"id"`
-		ProjectID string `json:"project_id"`
-		TaskID    string `json:"task_id"`
-		EntryDate string `json:"entry_date"`
-		Notes     string `json:"notes"`
+		ID          string `json:"id"`
+		ProjectID   string `json:"project_id"`
+		TaskID      string `json:"task_id"`
+		EntryDate   string `json:"entry_date"`
+		Notes       string `json:"notes"`
+		NonBillable *bool  `json:"non_billable"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" || p.ProjectID == "" || p.TaskID == "" || len(p.EntryDate) != 10 {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_payload", Message: "Entry is missing required fields."}
@@ -716,10 +723,11 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 	}
 
 	var existingMember, lockedReason string
+	var existingNonBillable int
 	var invoiceID sql.NullString
 	err := tx.QueryRowContext(ctx, `
-		SELECT member_id, locked_reason, invoice_id FROM time_entries WHERE id = ? AND workspace_id = ?
-	`, p.ID, mc.WorkspaceID).Scan(&existingMember, &lockedReason, &invoiceID)
+		SELECT member_id, locked_reason, invoice_id, non_billable FROM time_entries WHERE id = ? AND workspace_id = ?
+	`, p.ID, mc.WorkspaceID).Scan(&existingMember, &lockedReason, &invoiceID, &existingNonBillable)
 	targetMemberID := mc.MemberID
 	if err == nil {
 		if existingMember != mc.MemberID && mc.Role != "admin" {
@@ -737,6 +745,13 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 	if err != nil {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_references", Message: "Check that the project and task still exist."}
 	}
+	nonBillable := existingNonBillable == 1
+	if p.NonBillable != nil {
+		nonBillable = *p.NonBillable
+	}
+	if nonBillable {
+		billable, billRate = false, 0
+	}
 
 	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
 	if err != nil {
@@ -744,20 +759,21 @@ func (s *Server) applyEntryUpsert(ctx context.Context, tx *sql.Tx, mc memberCont
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, billable_rate_cents, cost_rate_cents, sync_seq, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, non_billable, billable_rate_cents, cost_rate_cents, sync_seq, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			project_id = excluded.project_id,
 			task_id = excluded.task_id,
 			entry_date = excluded.entry_date,
 			notes = excluded.notes,
 			billable = excluded.billable,
+			non_billable = excluded.non_billable,
 			billable_rate_cents = excluded.billable_rate_cents,
 			cost_rate_cents = excluded.cost_rate_cents,
 			deleted_at = NULL,
 			sync_seq = excluded.sync_seq,
 			updated_at = excluded.updated_at
-	`, p.ID, mc.WorkspaceID, targetMemberID, p.ProjectID, p.TaskID, p.EntryDate, p.Notes, boolToInt(billable), billRate, costRate, seq, now)
+	`, p.ID, mc.WorkspaceID, targetMemberID, p.ProjectID, p.TaskID, p.EntryDate, p.Notes, boolToInt(billable), boolToInt(nonBillable), billRate, costRate, seq, now)
 	if err != nil {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save entry."}
 	}
@@ -934,6 +950,107 @@ func (s *Server) applyTimerStop(ctx context.Context, tx *sql.Tx, mc memberContex
 		UPDATE time_segments SET ended_at = ?, sync_seq = ?, updated_at = ? WHERE id = ?
 	`, closeAt, seq, now, p.SegmentID); err != nil {
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not stop timer."}
+	}
+	return mutationResult{MutationID: mutID, Status: "applied", SyncSeq: seq}
+}
+
+// editableEntryTx reports why the caller cannot change time on an entry, or nil when they can.
+func editableEntryTx(ctx context.Context, tx *sql.Tx, mc memberContext, mutID, entryID string) *mutationResult {
+	var memberID, lockedReason string
+	var invoiceID sql.NullString
+	if err := tx.QueryRowContext(ctx, `
+		SELECT member_id, locked_reason, invoice_id FROM time_entries WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
+	`, entryID, mc.WorkspaceID).Scan(&memberID, &lockedReason, &invoiceID); err != nil {
+		return &mutationResult{MutationID: mutID, Status: "rejected", Code: "entry_not_found", Message: "Time entry not found."}
+	}
+	if memberID != mc.MemberID && mc.Role != "admin" {
+		return &mutationResult{MutationID: mutID, Status: "rejected", Code: "forbidden", Message: "You can only edit your own time entries."}
+	}
+	if lockedReason != "none" || invoiceID.Valid {
+		return &mutationResult{MutationID: mutID, Status: "rejected", Code: "entry_locked", Message: "This entry is locked because it was already approved or invoiced."}
+	}
+	return nil
+}
+
+// applySegmentUpsert records a finished span of time. Open spans only come from timer.start, which keeps one per member.
+func (s *Server) applySegmentUpsert(ctx context.Context, tx *sql.Tx, mc memberContext, mutID string, raw json.RawMessage, now string) mutationResult {
+	var p struct {
+		SegmentID   string `json:"segment_id"`
+		TimeEntryID string `json:"time_entry_id"`
+		StartedAt   string `json:"started_at"`
+		EndedAt     string `json:"ended_at"`
+		Source      string `json:"source"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.SegmentID == "" || p.TimeEntryID == "" {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_payload", Message: "Time is missing required fields."}
+	}
+	start, startErr := time.Parse(time.RFC3339Nano, p.StartedAt)
+	end, endErr := time.Parse(time.RFC3339Nano, p.EndedAt)
+	if startErr != nil || endErr != nil || end.Before(start) {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_timestamp", Message: "The end time must be after the start time."}
+	}
+	if p.Source == "" {
+		p.Source = "manual"
+	}
+	if blocked := editableEntryTx(ctx, tx, mc, mutID, p.TimeEntryID); blocked != nil {
+		return *blocked
+	}
+	var existingEntry string
+	err := tx.QueryRowContext(ctx, `SELECT time_entry_id FROM time_segments WHERE id = ?`, p.SegmentID).Scan(&existingEntry)
+	if err == nil && existingEntry != p.TimeEntryID {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_payload", Message: "That time belongs to a different entry."}
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save time."}
+	}
+
+	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
+	if err != nil {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save time."}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO time_segments (id, workspace_id, time_entry_id, started_at, ended_at, source, sync_seq, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			started_at = excluded.started_at,
+			ended_at = excluded.ended_at,
+			deleted_at = NULL,
+			sync_seq = excluded.sync_seq,
+			updated_at = excluded.updated_at
+	`, p.SegmentID, mc.WorkspaceID, p.TimeEntryID, p.StartedAt, p.EndedAt, p.Source, seq, now); err != nil {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not save time."}
+	}
+	return mutationResult{MutationID: mutID, Status: "applied", SyncSeq: seq}
+}
+
+func (s *Server) applySegmentDelete(ctx context.Context, tx *sql.Tx, mc memberContext, mutID string, raw json.RawMessage, now string) mutationResult {
+	var p struct {
+		SegmentID string `json:"segment_id"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || p.SegmentID == "" {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "invalid_payload", Message: "Time is missing required fields."}
+	}
+	var entryID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT time_entry_id FROM time_segments WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
+	`, p.SegmentID, mc.WorkspaceID).Scan(&entryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mutationResult{MutationID: mutID, Status: "applied"}
+	}
+	if err != nil {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not remove time."}
+	}
+	if blocked := editableEntryTx(ctx, tx, mc, mutID, entryID); blocked != nil {
+		return *blocked
+	}
+	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
+	if err != nil {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not remove time."}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE time_segments SET deleted_at = ?, sync_seq = ?, updated_at = ? WHERE id = ?
+	`, now, seq, now, p.SegmentID); err != nil {
+		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not remove time."}
 	}
 	return mutationResult{MutationID: mutID, Status: "applied", SyncSeq: seq}
 }

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"net/http"
 	"strings"
 
@@ -234,6 +233,10 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request, mc 
 		writeError(w, http.StatusNotFound, "not_found", "Project not found.")
 		return
 	}
+	if err := refreshUnlockedRatesTx(ctx, tx, mc.WorkspaceID, projectID, "", "", seq, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not update time for this project.")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not update project.")
 		return
@@ -337,6 +340,10 @@ func (s *Server) handleUpsertProjectTask(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "invalid_assignment", "Could not assign task to project.")
 		return
 	}
+	if err := refreshUnlockedRatesTx(ctx, tx, mc.WorkspaceID, projectID, taskID, "", seq, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not update time for this project.")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not assign task.")
 		return
@@ -384,6 +391,21 @@ func (s *Server) handleUpsertProjectMember(w http.ResponseWriter, r *http.Reques
 			updated_at = excluded.updated_at
 	`, newID(), mc.WorkspaceID, projectID, memberID, overrideVal, seq, now); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_assignment", "Could not assign member to project.")
+		return
+	}
+	// A newly assigned member's cursor is already past these rows, so they need a fresh sync_seq to be delivered.
+	for _, stmt := range []string{
+		`UPDATE projects SET sync_seq = ? WHERE id = ? AND workspace_id = ?`,
+		`UPDATE clients SET sync_seq = ? WHERE id = (SELECT client_id FROM projects WHERE id = ?) AND workspace_id = ?`,
+		`UPDATE project_tasks SET sync_seq = ? WHERE project_id = ? AND workspace_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, seq, projectID, mc.WorkspaceID); err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "Could not assign member.")
+			return
+		}
+	}
+	if err := refreshUnlockedRatesTx(ctx, tx, mc.WorkspaceID, projectID, "", memberID, seq, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not update time for this project.")
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -445,6 +467,10 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, mc m
 		writeError(w, http.StatusNotFound, "not_found", "Team member not found.")
 		return
 	}
+	if err := refreshUnlockedRatesTx(ctx, tx, mc.WorkspaceID, "", "", memberID, seq, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not update this person's time.")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not update member.")
 		return
@@ -453,7 +479,7 @@ func (s *Server) handleUpdateMember(w http.ResponseWriter, r *http.Request, mc m
 	writeJSON(w, http.StatusOK, map[string]any{"id": memberID, "sync_seq": seq})
 }
 
-// handleAddCostRate adds an effective-dated internal cost rate and refreshes unlocked/uninvoiced entries on or after effective_from.
+// handleAddCostRate adds an effective-dated internal cost rate and applies it to unlocked entries.
 func (s *Server) handleAddCostRate(w http.ResponseWriter, r *http.Request, mc memberContext) {
 	memberID := r.PathValue("memberID")
 	var req struct {
@@ -488,46 +514,9 @@ func (s *Server) handleAddCostRate(w http.ResponseWriter, r *http.Request, mc me
 		return
 	}
 
-	// Recompute cost_rate_cents ONLY for unlocked, uninvoiced entries on/after effective_from.
-	// Approved and invoiced entries keep their frozen historical snapshot.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, project_id, task_id, entry_date
-		FROM time_entries
-		WHERE workspace_id = ? AND member_id = ? AND entry_date >= ?
-		  AND locked_reason = 'none' AND invoice_id IS NULL AND deleted_at IS NULL
-	`, mc.WorkspaceID, memberID, req.EffectiveFrom)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "Could not recalculate unlocked entries.")
+	if err := refreshUnlockedRatesTx(ctx, tx, mc.WorkspaceID, "", "", memberID, seq, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not update this person's time.")
 		return
-	}
-	type entryRef struct {
-		id, projectID, taskID, entryDate string
-	}
-	var toUpdate []entryRef
-	for rows.Next() {
-		var er entryRef
-		if err := rows.Scan(&er.id, &er.projectID, &er.taskID, &er.entryDate); err != nil {
-			rows.Close()
-			writeError(w, http.StatusInternalServerError, "server_error", "Could not read entries.")
-			return
-		}
-		toUpdate = append(toUpdate, er)
-	}
-	rows.Close()
-
-	for _, er := range toUpdate {
-		_, _, costRate, err := resolveEntryRatesTx(ctx, tx, mc.WorkspaceID, memberID, er.projectID, er.taskID, er.entryDate)
-		if err != nil && err != sql.ErrNoRows {
-			writeError(w, http.StatusInternalServerError, "server_error", "Could not resolve cost rate.")
-			return
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE time_entries SET cost_rate_cents = ?, sync_seq = ?, updated_at = ?
-			WHERE id = ?
-		`, costRate, seq, now, er.id); err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "Could not update entry cost snapshot.")
-			return
-		}
 	}
 
 	if err := tx.Commit(); err != nil {

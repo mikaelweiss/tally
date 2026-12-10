@@ -576,6 +576,7 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			Name                 string `json:"name"`
 			TimerMode            string `json:"timer_mode"`
 			WeekStartDay         int    `json:"week_start_day"`
+			ApprovalsEnabled     bool   `json:"approvals_enabled"`
 			DefaultCurrency      string `json:"default_currency"`
 			IdleThresholdMinutes int    `json:"idle_threshold_minutes"`
 			InvoicePrefix        string `json:"invoice_prefix"`
@@ -608,21 +609,47 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			DefaultHourlyRateCents int64  `json:"default_hourly_rate_cents"`
 			Archived               bool   `json:"archived"`
 		} `json:"tasks"`
+		ProjectTasks []struct {
+			ProjectID       string `json:"project_id"`
+			TaskID          string `json:"task_id"`
+			Billable        bool   `json:"billable"`
+			HourlyRateCents *int64 `json:"hourly_rate_cents"`
+		} `json:"project_tasks"`
+		Member struct {
+			DefaultBillableRateCents int64 `json:"default_billable_rate_cents"`
+		} `json:"member"`
+		CostRates []struct {
+			RateCents     int64  `json:"rate_cents"`
+			EffectiveFrom string `json:"effective_from"`
+		} `json:"member_cost_rates"`
 		Invoices []struct {
-			ID            string `json:"id"`
-			ClientID      string `json:"client_id"`
-			InvoiceNumber string `json:"invoice_number"`
-			Status        string `json:"status"`
-			IssueDate     string `json:"issue_date"`
-			DueDate       string `json:"due_date"`
-			Currency      string `json:"currency"`
-			GroupingMode  string `json:"grouping_mode"`
-			RoundingMode  string `json:"rounding_mode"`
-			SubtotalCents int64  `json:"subtotal_cents"`
-			TaxCents      int64  `json:"tax_cents"`
-			TotalCents    int64  `json:"total_cents"`
-			Notes         string `json:"notes"`
+			ID                 string  `json:"id"`
+			ClientID           string  `json:"client_id"`
+			InvoiceNumber      string  `json:"invoice_number"`
+			Status             string  `json:"status"`
+			IssueDate          string  `json:"issue_date"`
+			DueDate            string  `json:"due_date"`
+			Currency           string  `json:"currency"`
+			GroupingMode       string  `json:"grouping_mode"`
+			RoundingMode       string  `json:"rounding_mode"`
+			TaxPercentBps      int64   `json:"tax_percent_bps"`
+			DiscountPercentBps int64   `json:"discount_percent_bps"`
+			SubtotalCents      int64   `json:"subtotal_cents"`
+			TaxCents           int64   `json:"tax_cents"`
+			TotalCents         int64   `json:"total_cents"`
+			Notes              string  `json:"notes"`
+			SentAt             *string `json:"sent_at"`
+			PaidAt             *string `json:"paid_at"`
 		} `json:"invoices"`
+		InvoiceLines []struct {
+			ID              string `json:"id"`
+			InvoiceID       string `json:"invoice_id"`
+			SortOrder       int    `json:"sort_order"`
+			Description     string `json:"description"`
+			QuantityMinutes int64  `json:"quantity_minutes"`
+			UnitRateCents   int64  `json:"unit_rate_cents"`
+			AmountCents     int64  `json:"amount_cents"`
+		} `json:"invoice_line_items"`
 		TimeEntries []struct {
 			ID                string  `json:"id"`
 			ProjectID         string  `json:"project_id"`
@@ -630,6 +657,7 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			EntryDate         string  `json:"entry_date"`
 			Notes             string  `json:"notes"`
 			Billable          bool    `json:"billable"`
+			NonBillable       bool    `json:"non_billable"`
 			BillableRateCents int64   `json:"billable_rate_cents"`
 			CostRateCents     int64   `json:"cost_rate_cents"`
 			InvoiceID         *string `json:"invoice_id"`
@@ -682,10 +710,10 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 
 	const seq = int64(1)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO workspaces (id, name, timer_mode, week_start_day, default_currency, idle_threshold_minutes,
+		INSERT INTO workspaces (id, name, timer_mode, week_start_day, approvals_enabled, default_currency, idle_threshold_minutes,
 		                        invoice_prefix, next_invoice_number, business_profile_json, sync_seq, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, wsID, req.Workspace.Name, req.Workspace.TimerMode, req.Workspace.WeekStartDay, req.Workspace.DefaultCurrency,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, wsID, req.Workspace.Name, req.Workspace.TimerMode, req.Workspace.WeekStartDay, boolToInt(req.Workspace.ApprovalsEnabled), req.Workspace.DefaultCurrency,
 		req.Workspace.IdleThresholdMinutes, req.Workspace.InvoicePrefix, req.Workspace.NextInvoiceNumber,
 		req.Workspace.BusinessProfileJSON, seq, now, now); err != nil {
 		writeError(w, http.StatusConflict, "workspace_exists", "This workspace has already been migrated to the server.")
@@ -694,11 +722,20 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 
 	memberID := newID()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO workspace_members (id, workspace_id, user_id, display_name, email, role, active, sync_seq, updated_at)
-		VALUES (?, ?, ?, ?, ?, 'admin', 1, ?, ?)
-	`, memberID, wsID, auth.UserID, auth.DisplayName, auth.Email, seq, now); err != nil {
+		INSERT INTO workspace_members (id, workspace_id, user_id, display_name, email, role, default_billable_rate_cents, active, sync_seq, updated_at)
+		VALUES (?, ?, ?, ?, ?, 'admin', ?, 1, ?, ?)
+	`, memberID, wsID, auth.UserID, auth.DisplayName, auth.Email, req.Member.DefaultBillableRateCents, seq, now); err != nil {
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not add you as workspace admin.")
 		return
+	}
+	for _, cr := range req.CostRates {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO member_cost_rates (id, workspace_id, member_id, rate_cents, effective_from, sync_seq, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, newID(), wsID, memberID, cr.RateCents, cr.EffectiveFrom, seq, now); err != nil {
+			writeError(w, http.StatusBadRequest, "import_failed", "Could not import cost rates.")
+			return
+		}
 	}
 
 	for _, c := range req.Clients {
@@ -737,6 +774,15 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 	}
+	for _, pt := range req.ProjectTasks {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO project_tasks (id, workspace_id, project_id, task_id, billable, hourly_rate_cents, sync_seq, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, newID(), wsID, pt.ProjectID, pt.TaskID, boolToInt(pt.Billable), pt.HourlyRateCents, seq, now); err != nil {
+			writeError(w, http.StatusBadRequest, "import_failed", "Could not import project tasks.")
+			return
+		}
+	}
 	for _, inv := range req.Invoices {
 		if inv.Currency == "" {
 			inv.Currency = req.Workspace.DefaultCurrency
@@ -749,10 +795,21 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO invoices (id, workspace_id, client_id, invoice_number, status, issue_date, due_date, currency,
-			                      grouping_mode, rounding_mode, subtotal_cents, tax_cents, total_cents, notes, sync_seq, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                      grouping_mode, rounding_mode, tax_percent_bps, discount_percent_bps,
+			                      subtotal_cents, tax_cents, total_cents, notes, sent_at, paid_at, sync_seq, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, inv.ID, wsID, inv.ClientID, inv.InvoiceNumber, inv.Status, inv.IssueDate, inv.DueDate, inv.Currency,
-			inv.GroupingMode, inv.RoundingMode, inv.SubtotalCents, inv.TaxCents, inv.TotalCents, inv.Notes, seq, now); err != nil {
+			inv.GroupingMode, inv.RoundingMode, inv.TaxPercentBps, inv.DiscountPercentBps,
+			inv.SubtotalCents, inv.TaxCents, inv.TotalCents, inv.Notes, inv.SentAt, inv.PaidAt, seq, now); err != nil {
+			writeError(w, http.StatusBadRequest, "import_failed", "Could not import invoices.")
+			return
+		}
+	}
+	for _, li := range req.InvoiceLines {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO invoice_line_items (id, workspace_id, invoice_id, sort_order, description, quantity_minutes, unit_rate_cents, amount_cents, sync_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, li.ID, wsID, li.InvoiceID, li.SortOrder, li.Description, li.QuantityMinutes, li.UnitRateCents, li.AmountCents, seq); err != nil {
 			writeError(w, http.StatusBadRequest, "import_failed", "Could not import invoices.")
 			return
 		}
@@ -762,10 +819,10 @@ func (s *Server) handleImportWorkspace(w http.ResponseWriter, r *http.Request, a
 			te.LockedReason = "none"
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable,
+			INSERT INTO time_entries (id, workspace_id, member_id, project_id, task_id, entry_date, notes, billable, non_billable,
 			                          billable_rate_cents, cost_rate_cents, invoice_id, locked_reason, sync_seq, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, te.ID, wsID, memberID, te.ProjectID, te.TaskID, te.EntryDate, te.Notes, boolToInt(te.Billable),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, te.ID, wsID, memberID, te.ProjectID, te.TaskID, te.EntryDate, te.Notes, boolToInt(te.Billable), boolToInt(te.NonBillable),
 			te.BillableRateCents, te.CostRateCents, te.InvoiceID, te.LockedReason, seq, now); err != nil {
 			writeError(w, http.StatusBadRequest, "import_failed", "Could not import time entries.")
 			return

@@ -96,6 +96,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/workspaces", s.requireAuth(s.handleCreateWorkspace))
 	s.mux.HandleFunc("POST /api/v1/workspaces/import", s.requireAuth(s.handleImportWorkspace))
 
+	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspaceID}", s.requireAdmin(s.handleUpdateWorkspace))
+
 	// Invites
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/invites", s.requireAdmin(s.handleCreateInvite))
 
@@ -105,8 +107,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/projects", s.requireAdmin(s.handleCreateProject))
 	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspaceID}/projects/{projectID}", s.requireAdmin(s.handleUpdateProject))
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/tasks", s.requireAdmin(s.handleCreateTask))
+	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspaceID}/tasks/{taskID}", s.requireAdmin(s.handleUpdateTask))
 	s.mux.HandleFunc("PUT /api/v1/workspaces/{workspaceID}/projects/{projectID}/tasks/{taskID}", s.requireAdmin(s.handleUpsertProjectTask))
 	s.mux.HandleFunc("PUT /api/v1/workspaces/{workspaceID}/projects/{projectID}/members/{memberID}", s.requireAdmin(s.handleUpsertProjectMember))
+	s.mux.HandleFunc("DELETE /api/v1/workspaces/{workspaceID}/projects/{projectID}/members/{memberID}", s.requireAdmin(s.handleRemoveProjectMember))
 	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspaceID}/members/{memberID}", s.requireAdmin(s.handleUpdateMember))
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/members/{memberID}/cost-rates", s.requireAdmin(s.handleAddCostRate))
 
