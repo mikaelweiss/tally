@@ -9,15 +9,30 @@ struct SSHDeployConfig: Sendable {
     let serverPort: Int
 }
 
+enum SSHDeployStep: Int, CaseIterable, Sendable {
+    case connect, copy, start, check
+}
+
+/// The server turned down the user name or SSH key.
+struct SSHSignInError: LocalizedError {
+    let host: String
+    var errorDescription: String? { "Tally can’t sign in to \(host)." }
+}
+
 enum SSHDeployer {
     /// Deploys the bundled static tally-server binary matching the remote machine's OS/arch,
     /// sets up systemd --user (Linux) or launchd (macOS), and waits for /api/v1/health.
-    static func deploy(config: SSHDeployConfig, progress: @Sendable (String) -> Void) async throws -> URL {
-        progress("Connecting to \(config.host)…")
-        let unameOut = try await runSSH(config: config, command: "uname -s && uname -m")
+    static func deploy(config: SSHDeployConfig, progress: @Sendable (SSHDeployStep) -> Void) async throws -> URL {
+        progress(.connect)
+        let unameOut: String
+        do {
+            unameOut = try await runSSH(config: config, command: "uname -s && uname -m")
+        } catch {
+            throw SSHSignInError(host: config.host)
+        }
         let lines = unameOut.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         guard lines.count >= 2 else {
-            throw TallyUserError("Could not detect the operating system on \(config.host). Check your SSH access.")
+            throw TallyUserError("Tally can’t be installed on \(config.host). Choose a Mac or a Linux computer.")
         }
         let goos = lines[0].contains("darwin") ? "darwin" : "linux"
         let goarch = (lines[1].contains("arm64") || lines[1].contains("aarch64")) ? "arm64" : "amd64"
@@ -27,15 +42,15 @@ enum SSHDeployer {
             withExtension: nil,
             subdirectory: "Binaries"
         ) else {
-            throw TallyUserError("This build does not include a server binary for \(goos)/\(goarch).")
+            throw TallyUserError("This copy of Tally can’t be installed on \(config.host). Update Tally and try again.")
         }
 
-        progress("Copying tally-server (\(goos)/\(goarch))…")
+        progress(.copy)
         _ = try await runSSH(config: config, command: "mkdir -p ~/.local/bin ~/.local/share/tally")
         try await runSCP(config: config, localPath: binaryURL.path, remotePath: "~/.local/bin/tally-server")
         _ = try await runSSH(config: config, command: "chmod +x ~/.local/bin/tally-server")
 
-        progress("Starting Tally server service…")
+        progress(.start)
         if goos == "linux" {
             let unit = """
             [Unit]
@@ -91,10 +106,10 @@ enum SSHDeployer {
         }
 
         guard let url = URL(string: "http://\(config.host):\(config.serverPort)") else {
-            throw TallyUserError("Could not build server URL for \(config.host).")
+            throw TallyUserError("That server address isn’t valid. Check it and try again.")
         }
 
-        progress("Verifying server health…")
+        progress(.check)
         let api = TallyAPIClient(baseURL: url)
         for _ in 0..<10 {
             if let health = try? await api.health(), health.ok {
@@ -102,7 +117,7 @@ enum SSHDeployer {
             }
             try await Task.sleep(for: .milliseconds(500))
         }
-        throw TallyUserError("The server was installed, but did not answer on port \(config.serverPort). Check firewall settings on \(config.host).")
+        throw TallyUserError("Tally was installed, but this Mac can’t reach it. Check that \(config.host) allows connections on port \(config.serverPort).")
     }
 
     private static func sshBaseArgs(config: SSHDeployConfig) -> [String] {
@@ -136,7 +151,7 @@ enum SSHDeployer {
             _ = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else {
-                throw TallyUserError("SSH command failed on \(config.host). Verify your username and SSH key.")
+                throw TallyUserError("Tally couldn’t finish setting up \(config.host). Please try again.")
             }
             return String(decoding: outData, as: UTF8.self)
         }.value
@@ -161,7 +176,7 @@ enum SSHDeployer {
             try proc.run()
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else {
-                throw TallyUserError("Could not upload the server binary to \(config.host).")
+                throw TallyUserError("Tally couldn’t copy itself to \(config.host). Check that it has free space and try again.")
             }
         }.value
     }

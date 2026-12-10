@@ -1,6 +1,8 @@
 import AppKit
 import Sparkle
 import SwiftUI
+import TallyCore
+import TallyUI
 
 /// Timbre-style standalone MainWindow controller:
 /// shows the app in the Dock & App Switcher while open, and hides back to `.accessory` when closed.
@@ -9,12 +11,16 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     static let shared = MainWindowController()
     private var window: NSWindow?
     private var updater: SPUUpdater?
+    private let navigation = MainNavigation()
+
+    var isVisible: Bool { window?.isVisible == true }
 
     func configure(updater: SPUUpdater) {
         self.updater = updater
     }
 
-    func show(initialTab: MainTab = .time) {
+    func show(_ tab: MainTab? = nil) {
+        if let tab { navigation.tab = tab }
         if let existing = window {
             NSApp.setActivationPolicy(.regular)
             existing.makeKeyAndOrderFront(nil)
@@ -22,23 +28,25 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        let root = MainWindowView(initialTab: initialTab, updater: updater)
+        let root = MainWindowView(navigation: navigation, updater: updater)
             .environment(AppStore.shared)
         let hosting = NSHostingView(rootView: root)
+        hosting.sceneBridgingOptions = .all
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "Tally"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
         win.toolbarStyle = .unified
-        win.minSize = NSSize(width: 820, height: 520)
+        win.titlebarAppearsTransparent = true
+        win.backgroundColor = NSColor(Color.tallyBackground)
+        win.minSize = NSSize(width: 860, height: 540)
+        win.setFrameAutosaveName("TallyMain")
         win.contentView = hosting
-        win.center()
+        if !win.setFrameUsingName("TallyMain") { win.center() }
         win.isReleasedWhenClosed = false
         win.delegate = self
 
@@ -50,35 +58,35 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
-        if OnboardingWindowController.shared.isVisible == false {
+        if !SetupWindowController.shared.isVisible {
             NSApp.setActivationPolicy(.accessory)
         }
     }
 }
 
 @MainActor
-final class OnboardingWindowController: NSObject, NSWindowDelegate {
-    static let shared = OnboardingWindowController()
+final class SetupWindowController: NSObject, NSWindowDelegate {
+    static let shared = SetupWindowController()
     private var window: NSWindow?
+    private var model: SetupModel?
 
     var isVisible: Bool { window?.isVisible == true }
 
-    func show() {
+    func show(purpose: SetupModel.Purpose = .newWorkspace, invite: InviteLink? = nil) {
         if let existing = window {
+            if let invite { model?.open(invite) }
             NSApp.setActivationPolicy(.regular)
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
 
-        let root = OnboardingView(onComplete: { [weak self] in
-            self?.close()
-            MainWindowController.shared.show(initialTab: .time)
-        })
-        .environment(AppStore.shared)
-
+        let model = SetupModel(store: .shared, purpose: purpose, invite: invite) { [weak self] in
+            MainWindowController.shared.show()
+            self?.window?.close()
+        }
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 484),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -86,25 +94,24 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         win.title = "Set Up Tally"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
-        win.contentView = NSHostingView(rootView: root)
+        win.contentView = NSHostingView(rootView: SetupView(model: model))
         win.center()
         win.isReleasedWhenClosed = false
         win.delegate = self
 
+        self.model = model
         self.window = win
         NSApp.setActivationPolicy(.regular)
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func close() {
-        window?.close()
-        window = nil
-    }
-
     func windowWillClose(_ notification: Notification) {
         window = nil
-        NSApp.setActivationPolicy(.accessory)
+        model = nil
+        if !MainWindowController.shared.isVisible {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
 

@@ -5,7 +5,7 @@ struct DiscoveredHost: Identifiable, Hashable, Sendable {
     enum Source: String, Sendable {
         case local = "This Mac"
         case tailscale = "Tailscale"
-        case sshConfig = "SSH Config"
+        case sshConfig = "SSH settings"
     }
 
     var id: String { "\(source.rawValue):\(address)" }

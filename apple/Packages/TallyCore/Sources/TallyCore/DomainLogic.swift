@@ -103,6 +103,26 @@ public enum TimeMath {
         return Int64((Double(minutes) * Double(hourlyRateCents) / 60.0).rounded())
     }
 
+    /// Reads what people type for a duration: `1:30`, `1.5`, `1h 30m`, `90m`, or `2`. Plain numbers are hours.
+    public static func parseMinutes(_ text: String) -> Int64? {
+        let input = text.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !input.isEmpty else { return nil }
+        if input.contains(":") {
+            let parts = input.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, let m = Int64(parts[1]), (0..<60).contains(m) else { return nil }
+            guard let h = parts[0].isEmpty ? 0 : Int64(parts[0]), h >= 0 else { return nil }
+            return h * 60 + m
+        }
+        if input.contains("h") || input.contains("m") {
+            guard let match = input.wholeMatch(of: /(?:(\d+(?:\.\d+)?)\s*h[a-z]*)?\s*(?:(\d+)\s*m[a-z]*)?/) else { return nil }
+            let hours = match.1.flatMap { Double($0) } ?? 0
+            let minutes = match.2.flatMap { Double($0) } ?? 0
+            return Int64((hours * 60 + minutes).rounded())
+        }
+        guard let hours = Double(input), hours >= 0, hours < 1000 else { return nil }
+        return Int64((hours * 60).rounded())
+    }
+
     public static func formatHM(minutes: Int64) -> String {
         let clamped = max(0, minutes)
         let h = clamped / 60
@@ -220,7 +240,7 @@ public struct LocalSyncStore: Sendable {
         self.db = db
     }
 
-    /// Starts a timer on `entryID`, atomically closing any currently active segment in the workspace
+    /// Starts a timer on `entryID`, atomically closing the same person's active segment in the workspace
     /// and queueing idempotent outbox mutations when connected to a remote server.
     public func startTimer(
         workspaceID: String,
@@ -242,9 +262,12 @@ public struct LocalSyncStore: Sendable {
         )
 
         try db.queue.write { db in
-            let running = try TimeSegment
-                .filter(Column("workspace_id") == workspaceID && Column("ended_at") == nil && Column("deleted_at") == nil)
-                .fetchAll(db)
+            let running = try TimeSegment.fetchAll(db, sql: """
+                SELECT time_segments.* FROM time_segments
+                JOIN time_entries ON time_entries.id = time_segments.time_entry_id
+                WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
+                  AND time_entries.member_id = (SELECT member_id FROM time_entries WHERE id = ?)
+                """, arguments: [workspaceID, entryID])
             for var seg in running {
                 seg.endedAt = nowStr
                 try seg.update(db)

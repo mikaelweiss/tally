@@ -88,7 +88,32 @@ public struct SyncPullResponse: Decodable, Sendable {
         }
     }
 
+    public struct Settings: Decodable, Sendable {
+        public let name: String
+        public let timerMode: TimerMode
+        public let weekStartDay: Int
+        public let approvalsEnabled: Bool
+        public let defaultCurrency: String
+        public let idleThresholdMinutes: Int
+        public let invoicePrefix: String
+        public let nextInvoiceNumber: Int
+        public let businessProfileJSON: String
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case timerMode = "timer_mode"
+            case weekStartDay = "week_start_day"
+            case approvalsEnabled = "approvals_enabled"
+            case defaultCurrency = "default_currency"
+            case idleThresholdMinutes = "idle_threshold_minutes"
+            case invoicePrefix = "invoice_prefix"
+            case nextInvoiceNumber = "next_invoice_number"
+            case businessProfileJSON = "business_profile_json"
+        }
+    }
+
     public let cursor: Int64
+    public let workspace: Settings
     public let changes: Changes
 }
 
@@ -225,8 +250,11 @@ public struct TallyAPIClient: Sendable {
     }
 
     public func approveTimesheet(workspaceID: String, weekStart: String, memberID: String) async throws {
-        struct Ack: Decodable { let status: String }
-        let _: Ack = try await request(method: "POST", path: "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/approve", body: ["member_id": memberID])
+        try await send("POST", "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/approve", body: ["member_id": memberID])
+    }
+
+    public func returnTimesheet(workspaceID: String, weekStart: String, memberID: String, note: String) async throws {
+        try await send("POST", "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/return", body: ["member_id": memberID, "note": note])
     }
 
     public func registerPushDevice(deviceToken: String, forgottenTimerMinutes: Int) async throws {
@@ -262,7 +290,11 @@ public struct TallyAPIClient: Sendable {
             let clients: [Client]
             let projects: [Project]
             let tasks: [TaskItem]
+            let project_tasks: [ProjectTask]
+            let member: WorkspaceMember?
+            let member_cost_rates: [MemberCostRate]
             let invoices: [Invoice]
+            let invoice_line_items: [InvoiceLineItem]
             let time_entries: [TimeEntry]
             let time_segments: [TimeSegment]
         }
@@ -282,11 +314,19 @@ public struct TallyAPIClient: Sendable {
                 clients: clients,
                 projects: projects,
                 tasks: tasks,
+                project_tasks: projects.flatMap { (try? repo.listProjectTasks(projectID: $0.id)) ?? [] },
+                member: try repo.listMembers(workspaceID: workspace.id).first { $0.id == workspace.currentMemberID },
+                member_cost_rates: try repo.listCostRates(workspaceID: workspace.id, memberID: workspace.currentMemberID),
                 invoices: invoices,
+                invoice_line_items: invoices.flatMap { (try? repo.invoiceLineItems(invoiceID: $0.id)) ?? [] },
                 time_entries: entries,
                 time_segments: segments
             )
         )
+    }
+
+    func send<Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws {
+        let _: IgnoredResponse = try await request(method: method, path: path, body: body)
     }
 
     private func request<Body: Encodable, Res: Decodable>(method: String, path: String, body: Body?) async throws -> Res {
@@ -324,6 +364,8 @@ public struct TallyAPIClient: Sendable {
         return try JSONDecoder().decode(Res.self, from: data)
     }
 }
+
+private struct IgnoredResponse: Decodable {}
 
 private struct AnyRawJSON: Encodable {
     let raw: String
@@ -400,7 +442,7 @@ public actor SyncCoordinator {
         let pending = try await db.queue.read { db in
             try PendingMutation
                 .filter(Column("workspace_id") == self.workspaceID)
-                .order(Column("created_at").asc)
+                .order(Column("created_at").asc, Column.rowID.asc)
                 .fetchAll(db)
         }
 
@@ -408,13 +450,13 @@ public actor SyncCoordinator {
             let pushResp = try await client.pushMutations(workspaceID: workspaceID, mutations: pending)
             let batchNotices: [String] = try await db.queue.write { db in
                 var found: [String] = []
-                for res in pushResp.results {
-                    if res.status == "applied" || res.status == "duplicate" {
-                        try PendingMutation.deleteOne(db, key: res.mutationID)
-                    } else if res.code == "entry_locked" || res.code == "forbidden_project" {
-                        try PendingMutation.deleteOne(db, key: res.mutationID)
-                        if let msg = res.message { found.append(msg) }
-                    }
+                for res in pushResp.results where res.code != "server_error" {
+                    try PendingMutation.deleteOne(db, key: res.mutationID)
+                    if res.status == "rejected", let msg = res.message { found.append(msg) }
+                }
+                if !found.isEmpty {
+                    // The local copy kept a change the server refused, so fetch everything again to undo it.
+                    try db.execute(sql: "UPDATE workspaces SET last_sync_seq = 0 WHERE id = ?", arguments: [self.workspaceID])
                 }
                 return found
             }
@@ -453,10 +495,21 @@ public actor SyncCoordinator {
             for s in pull.changes.timeSegments where !pendingIDs.contains(s.timeEntryID) && !pendingIDs.contains(s.id) {
                 try s.save(db)
             }
-            try db.execute(
-                sql: "UPDATE workspaces SET last_sync_seq = ? WHERE id = ?",
-                arguments: [pull.cursor, self.workspaceID]
-            )
+            guard var ws = try Workspace.fetchOne(db, key: self.workspaceID) else { return }
+            ws.name = pull.workspace.name
+            ws.timerMode = pull.workspace.timerMode
+            ws.weekStartDay = pull.workspace.weekStartDay
+            ws.approvalsEnabled = pull.workspace.approvalsEnabled
+            ws.defaultCurrency = pull.workspace.defaultCurrency
+            ws.idleThresholdMinutes = pull.workspace.idleThresholdMinutes
+            ws.invoicePrefix = pull.workspace.invoicePrefix
+            ws.nextInvoiceNumber = pull.workspace.nextInvoiceNumber
+            ws.businessProfileJSON = pull.workspace.businessProfileJSON
+            if let me = pull.changes.members.first(where: { $0.id == ws.currentMemberID }) {
+                ws.currentRole = me.role
+            }
+            ws.lastSyncSeq = pull.cursor
+            try ws.update(db)
         }
     }
 }

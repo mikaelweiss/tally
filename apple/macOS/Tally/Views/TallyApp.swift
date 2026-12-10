@@ -7,10 +7,27 @@ import TallyUI
 final class TallyAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if AppStore.shared.needsOnboarding {
-            OnboardingWindowController.shared.show()
+            SetupWindowController.shared.show()
         } else {
             NSApp.setActivationPolicy(.accessory)
         }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let invite = urls.lazy.compactMap({ InviteLink($0.absoluteString) }).first {
+            SetupWindowController.shared.show(invite: invite)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows {
+            if AppStore.shared.needsOnboarding {
+                SetupWindowController.shared.show()
+            } else {
+                MainWindowController.shared.show()
+            }
+        }
+        return true
     }
 }
 
@@ -32,7 +49,7 @@ struct TallyApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarPopoverView()
+            MenuBarView()
                 .environment(store)
         } label: {
             HStack(spacing: 4) {

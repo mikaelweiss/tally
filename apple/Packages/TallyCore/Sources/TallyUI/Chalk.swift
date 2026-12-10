@@ -157,3 +157,42 @@ extension NSImage {
     }()
 }
 #endif
+
+#if os(iOS)
+extension ChalkIcon {
+    /// A tab bar can only show images, so the selected one is drawn with its color already in place.
+    @MainActor public static func tabImage(_ drawing: Drawing, isSelected: Bool, scheme: ColorScheme) -> Image {
+        let renderer = ImageRenderer(
+            content: ChalkIcon(drawing, size: 24, tint: isSelected ? .tallyAccent : nil)
+                .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
+                .environment(\.colorScheme, scheme)
+        )
+        renderer.scale = 3
+        guard let image = renderer.uiImage else { return Image(systemName: "circle") }
+        return Image(uiImage: image.withRenderingMode(isSelected ? .alwaysOriginal : .alwaysTemplate))
+    }
+}
+
+/// The app icon, for screens inside the app.
+public struct AppIconDrawing: View {
+    private let size: CGFloat
+
+    public init(size: CGFloat) {
+        self.size = size
+    }
+
+    public var body: some View {
+        ZStack {
+            ChalkImage("tally-large").foregroundStyle(Color(light: 0xF5F8FC, dark: 0xF5F8FC))
+            ChalkImage("tally-large-tint").foregroundStyle(Color(light: 0x8CC4FF, dark: 0x8CC4FF))
+        }
+        .frame(width: size * 0.72)
+        .frame(width: size, height: size)
+        .background(
+            LinearGradient(colors: [Color(light: 0x2A5B99, dark: 0x2A5B99), Color(light: 0x173356, dark: 0x173356)], startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
+        )
+        .accessibilityHidden(true)
+    }
+}
+#endif

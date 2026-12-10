@@ -511,6 +511,8 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
     public var entryDate: String
     public var notes: String
     public var billable: Bool
+    /// The person who tracked this marked it as not billable, whatever the project says.
+    public var nonBillable: Bool
     public var billableRateCents: Int64
     public var costRateCents: Int64
     public var invoiceID: String?
@@ -531,6 +533,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         entryDate: String,
         notes: String = "",
         billable: Bool = true,
+        nonBillable: Bool = false,
         billableRateCents: Int64 = 0,
         costRateCents: Int64 = 0,
         invoiceID: String? = nil,
@@ -546,6 +549,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         self.entryDate = entryDate
         self.notes = notes
         self.billable = billable
+        self.nonBillable = nonBillable
         self.billableRateCents = billableRateCents
         self.costRateCents = costRateCents
         self.invoiceID = invoiceID
@@ -554,8 +558,29 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
         self.deletedAt = deletedAt
     }
 
+    /// Servers that predate `non_billable` leave it out.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        workspaceID = try c.decode(String.self, forKey: .workspaceID)
+        memberID = try c.decode(String.self, forKey: .memberID)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        taskID = try c.decode(String.self, forKey: .taskID)
+        entryDate = try c.decode(String.self, forKey: .entryDate)
+        notes = try c.decode(String.self, forKey: .notes)
+        billable = try c.decode(Bool.self, forKey: .billable)
+        nonBillable = try c.decodeIfPresent(Bool.self, forKey: .nonBillable) ?? false
+        billableRateCents = try c.decode(Int64.self, forKey: .billableRateCents)
+        costRateCents = try c.decode(Int64.self, forKey: .costRateCents)
+        invoiceID = try c.decodeIfPresent(String.self, forKey: .invoiceID)
+        lockedReason = try c.decode(LockedReason.self, forKey: .lockedReason)
+        syncSeq = try c.decode(Int64.self, forKey: .syncSeq)
+        deletedAt = try c.decodeIfPresent(String.self, forKey: .deletedAt)
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, notes, billable
+        case nonBillable = "non_billable"
         case workspaceID = "workspace_id"
         case memberID = "member_id"
         case projectID = "project_id"

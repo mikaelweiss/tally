@@ -225,6 +225,11 @@ public final class TallyDatabase: Sendable {
             }
             try db.create(index: "idx_pending_mutations_ws", on: "pending_mutations", columns: ["workspace_id", "created_at"])
         }
+        migrator.registerMigration("v2_entry_non_billable") { db in
+            try db.alter(table: "time_entries") { t in
+                t.add(column: "non_billable", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 }

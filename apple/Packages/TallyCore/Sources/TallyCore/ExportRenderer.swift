@@ -14,99 +14,68 @@ public enum ExportRenderer {
                 .replacingOccurrences(of: ">", with: "&gt;")
         }
 
-        let rowsHTML = lines.map { line in
-            let parts = line.description.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-            let title = esc(String(parts.first ?? ""))
-            let sub = parts.count > 1 ? "<div class=\"sub\">\(esc(String(parts[1])))</div>" : ""
-            let hours = String(format: "%.2f", Double(line.quantityMinutes) / 60.0)
-            let rate = DateFormatting.formatCurrency(cents: line.unitRateCents, currency: invoice.currency)
-            let amount = DateFormatting.formatCurrency(cents: line.amountCents, currency: invoice.currency)
-            return """
-            <tr>
-              <td><div class="title">\(title)</div>\(sub)</td>
-              <td class="num">\(hours)</td>
-              <td class="num">\(rate)</td>
-              <td class="num strong">\(amount)</td>
-            </tr>
-            """
-        }.joined(separator: "\n")
+        func date(_ ymd: String) -> String {
+            DateFormatting.parseYMD(ymd)?.formatted(.dateTime.month(.wide).day().year()) ?? ymd
+        }
+        func money(_ cents: Int64) -> String {
+            esc(DateFormatting.formatCurrency(cents: cents, currency: invoice.currency))
+        }
+        func details(_ lines: [String]) -> String {
+            lines.filter { !$0.isEmpty }.map { line -> String in "<div class=\"soft\">\(esc(line))</div>" }.joined()
+        }
 
-        let subtotalStr = DateFormatting.formatCurrency(cents: invoice.subtotalCents, currency: invoice.currency)
-        let taxStr = DateFormatting.formatCurrency(cents: invoice.taxCents, currency: invoice.currency)
-        let totalStr = DateFormatting.formatCurrency(cents: invoice.totalCents, currency: invoice.currency)
+        // GRDB can also build SQL from interpolated text, so the closures name their type.
+        let rows: String = lines.map { line -> String in
+            let parts = line.description.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let notes = parts.count > 1 ? "<div class=\"soft\">\(esc(String(parts[1])))</div>" : ""
+            return """
+            <tr><td>\(esc(String(parts.first ?? "")))\(notes)</td><td class="n">\(TimeMath.formatHM(minutes: line.quantityMinutes))</td><td class="n">\(money(line.unitRateCents))</td><td class="n b">\(money(line.amountCents))</td></tr>
+            """
+        }.joined()
+        let tax = invoice.taxCents > 0
+            ? "<div class=\"sum\"><span>Subtotal</span><span>\(money(invoice.subtotalCents))</span></div><div class=\"sum\"><span>Tax</span><span>\(money(invoice.taxCents))</span></div>"
+            : ""
 
         return """
         <!DOCTYPE html>
-        <html lang="en">
-        <head>
-        <meta charset="utf-8">
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #1d1d1f; margin: 44px; font-size: 13px; line-height: 1.5; }
-          .top { display: flex; justify-content: space-between; border-bottom: 1px solid #e5e5ea; padding-bottom: 20px; margin-bottom: 24px; }
-          .company { font-size: 18px; font-weight: 600; }
-          .muted { color: #6e6e73; font-size: 12px; }
-          .inv-num { text-align: right; }
-          .inv-num h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
-          .meta { display: flex; justify-content: space-between; margin-bottom: 28px; }
-          .label { font-size: 10px; font-weight: 600; color: #8e8e93; letter-spacing: 0.06em; margin-bottom: 4px; }
+        <html lang="en"><head><meta charset="utf-8"><style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 48px; font: 12px/1.45 -apple-system, "SF Pro Text", sans-serif; color: #1a1b1d; font-variant-numeric: tabular-nums; }
+          .row { display: flex; justify-content: space-between; gap: 16px; }
+          .soft { color: #5f6368; font-size: 11px; }
+          .name { font-size: 18px; font-weight: 700; }
+          .kind { font-size: 18px; color: #5f6368; }
+          .facts { margin: 36px 0 32px; }
+          .facts > div { white-space: nowrap; }
+          .facts > div:first-child { flex: 1; white-space: normal; }
+          .facts { gap: 28px; }
+          .facts .b { margin-top: 2px; }
+          .b { font-weight: 600; }
           table { width: 100%; border-collapse: collapse; }
-          th { text-align: left; font-size: 10px; font-weight: 600; color: #8e8e93; letter-spacing: 0.05em; padding: 8px 0; border-top: 1px solid #e5e5ea; border-bottom: 1px solid #e5e5ea; }
-          td { padding: 12px 0; border-bottom: 1px solid #f2f2f7; vertical-align: top; }
-          .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 16px; }
-          .title { font-weight: 600; }
-          .sub { color: #6e6e73; font-size: 11.5px; margin-top: 2px; }
-          .strong { font-weight: 600; }
-          .totals { margin-top: 24px; margin-left: auto; width: 260px; }
-          .tot-row { display: flex; justify-content: space-between; padding: 5px 0; font-variant-numeric: tabular-nums; }
-          .tot-final { border-top: 1px solid #d1d1d6; margin-top: 6px; padding-top: 10px; font-size: 16px; font-weight: 600; }
-          .notes { margin-top: 32px; color: #6e6e73; font-size: 12px; }
-        </style>
-        </head>
-        <body>
-          <div class="top">
-            <div>
-              <div class="company">\(esc(business.companyName.isEmpty ? "Tally" : business.companyName))</div>
-              <div class="muted">\(esc(business.email))</div>
-              <div class="muted">\(esc(business.address))</div>
-            </div>
-            <div class="inv-num">
-              <h1>INVOICE</h1>
-              <div class="muted">#\(esc(invoice.invoiceNumber))</div>
-            </div>
+          th { font-size: 11px; font-weight: 500; color: #5f6368; text-align: left; }
+          th, td { padding: 10px 0; border-bottom: 1px solid #e2e4e7; vertical-align: top; }
+          .n { text-align: right; white-space: nowrap; padding-left: 20px; }
+          .sum { display: flex; justify-content: flex-end; gap: 24px; margin-top: 8px; color: #5f6368; }
+          .sum span:last-child { min-width: 90px; text-align: right; }
+          .total { display: flex; justify-content: flex-end; align-items: baseline; gap: 16px; margin-top: 24px; }
+          .total .b { font-size: 22px; font-weight: 700; }
+          .note { margin-top: 40px; white-space: pre-wrap; }
+        </style></head><body>
+          <div class="row">
+            <div><div class="name">\(esc(business.companyName))</div>\(details([business.email, business.address, business.taxID.isEmpty ? "" : "Tax ID \(business.taxID)"]))</div>
+            <div class="kind">Invoice</div>
           </div>
-          <div class="meta">
-            <div>
-              <div class="label">BILL TO</div>
-              <div class="strong">\(esc(client.name))</div>
-              <div class="muted">\(esc(client.email))</div>
-              <div class="muted">\(esc(client.address))</div>
-            </div>
-            <div style="text-align:right">
-              <div class="muted">Issued: \(esc(invoice.issueDate))</div>
-              <div class="muted">Due: \(esc(invoice.dueDate))</div>
-            </div>
+          <div class="row facts">
+            <div><div class="soft">Billed to</div><div class="b">\(esc(client.name))</div>\(details([client.email, client.address]))</div>
+            <div><div class="soft">Number</div><div class="b">\(esc(invoice.invoiceNumber))</div></div>
+            <div><div class="soft">Issued</div><div class="b">\(esc(date(invoice.issueDate)))</div></div>
+            <div><div class="soft">Due</div><div class="b">\(esc(date(invoice.dueDate)))</div></div>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>DESCRIPTION</th>
-                <th class="num">HOURS</th>
-                <th class="num">RATE</th>
-                <th class="num">AMOUNT</th>
-              </tr>
-            </thead>
-            <tbody>
-              \(rowsHTML)
-            </tbody>
-          </table>
-          <div class="totals">
-            <div class="tot-row"><span class="muted">Subtotal</span><span>\(subtotalStr)</span></div>
-            \(invoice.taxCents > 0 ? "<div class=\"tot-row\"><span class=\"muted\">Tax</span><span>\(taxStr)</span></div>" : "")
-            <div class="tot-row tot-final"><span>Total Due (\(esc(invoice.currency)))</span><span>\(totalStr)</span></div>
-          </div>
-          \(invoice.notes.isEmpty ? "" : "<div class=\"notes\">\(esc(invoice.notes))</div>")
-        </body>
-        </html>
+          <table><thead><tr><th>Description</th><th class="n">Hours</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead><tbody>\(rows)</tbody></table>
+          \(tax)
+          <div class="total"><span class="soft">Total due</span><span class="b">\(money(invoice.totalCents))</span></div>
+          \(invoice.notes.isEmpty ? "" : "<div class=\"note\">\(esc(invoice.notes))</div>")
+        </body></html>
         """
     }
 

@@ -24,6 +24,16 @@ public struct TimeEntryDetail: Sendable, Equatable, Identifiable {
     }
 }
 
+extension [TimeEntryDetail] {
+    /// The running timer, then whatever was worked on most recently.
+    public var newestFirst: [TimeEntryDetail] {
+        sorted { a, b in
+            if (a.runningSegment != nil) != (b.runningSegment != nil) { return a.runningSegment != nil }
+            return (a.segments.last?.startedAt ?? "") > (b.segments.last?.startedAt ?? "")
+        }
+    }
+}
+
 public struct DayTotal: Sendable, Equatable, Identifiable {
     public var id: String { dateString }
     public var dateString: String
@@ -168,11 +178,19 @@ public struct WorkspaceRepository: Sendable {
         }
     }
 
-    public func listProjects(workspaceID: String, includeArchived: Bool = false) throws -> [Project] {
+    /// - Parameter assignedTo: Limits the list to projects this person is on.
+    public func listProjects(workspaceID: String, includeArchived: Bool = false, assignedTo memberID: String? = nil) throws -> [Project] {
         try db.queue.read { db in
             var req = Project.filter(Column("workspace_id") == workspaceID && Column("deleted_at") == nil)
             if !includeArchived {
                 req = req.filter(Column("archived") == false)
+            }
+            if let memberID {
+                let assigned = try ProjectMember
+                    .filter(Column("workspace_id") == workspaceID && Column("member_id") == memberID && Column("deleted_at") == nil)
+                    .fetchAll(db)
+                    .map(\.projectID)
+                req = req.filter(assigned.contains(Column("id")))
             }
             return try req.order(Column("name").asc).fetchAll(db)
         }
@@ -279,11 +297,15 @@ public struct WorkspaceRepository: Sendable {
         }
     }
 
-    public func activeTimer(workspaceID: String) throws -> TimeEntryDetail? {
+    /// The timer this person has running. Admins also receive their team's running timers, so this never looks at anyone else.
+    public func activeTimer(workspaceID: String, memberID: String) throws -> TimeEntryDetail? {
         try db.queue.read { db in
-            guard let runningSeg = try TimeSegment
-                .filter(Column("workspace_id") == workspaceID && Column("ended_at") == nil && Column("deleted_at") == nil)
-                .fetchOne(db),
+            guard let runningSeg = try TimeSegment.fetchOne(db, sql: """
+                SELECT time_segments.* FROM time_segments
+                JOIN time_entries ON time_entries.id = time_segments.time_entry_id
+                WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
+                  AND time_entries.member_id = ? AND time_entries.deleted_at IS NULL
+                """, arguments: [workspaceID, memberID]),
                   let entry = try TimeEntry.fetchOne(db, key: runningSeg.timeEntryID),
                   entry.deletedAt == nil else {
                 return nil
@@ -307,11 +329,11 @@ public struct WorkspaceRepository: Sendable {
         }
     }
 
-    public func weekTotals(workspaceID: String, anchorDate: Date, weekStartDay: Int, asOf now: Date = Date()) throws -> (days: [DayTotal], totalMinutes: Int64) {
+    public func weekTotals(workspaceID: String, memberID: String, anchorDate: Date, weekStartDay: Int, asOf now: Date = Date()) throws -> (days: [DayTotal], totalMinutes: Int64) {
         let cal = Calendar.current
         let start = DateFormatting.weekStart(for: anchorDate, weekStartDay: weekStartDay, calendar: cal)
         let end = cal.date(byAdding: .day, value: 6, to: start) ?? start
-        let all = try entries(workspaceID: workspaceID, fromDate: DateFormatting.ymd(start), toDate: DateFormatting.ymd(end))
+        let all = try entries(workspaceID: workspaceID, fromDate: DateFormatting.ymd(start), toDate: DateFormatting.ymd(end), memberID: memberID)
         let byDate = Dictionary(grouping: all, by: \.entry.entryDate)
 
         let dayFmt = DateFormatter()
@@ -338,6 +360,7 @@ public struct WorkspaceRepository: Sendable {
         taskID: String,
         entryDate: String,
         notes: String,
+        nonBillable: Bool = false,
         initialMinutes: Int64? = nil,
         startImmediately: Bool = false,
         source: String = "macos",
@@ -348,28 +371,7 @@ public struct WorkspaceRepository: Sendable {
         var createdEntry: TimeEntry?
 
         try db.queue.write { db in
-            let proj = try Project.fetchOne(db, key: projectID)
-            let task = try TaskItem.fetchOne(db, key: taskID)
-            let member = try WorkspaceMember.fetchOne(db, key: workspace.currentMemberID)
-            let pt = try ProjectTask.filter(Column("project_id") == projectID && Column("task_id") == taskID && Column("deleted_at") == nil).fetchOne(db)
-            let pm = try ProjectMember.filter(Column("project_id") == projectID && Column("member_id") == workspace.currentMemberID && Column("deleted_at") == nil).fetchOne(db)
-
-            let resolved = RateResolver.resolveBillableRate(RateInput(
-                projectBillable: proj?.billable ?? true,
-                projectRateMethod: proj?.rateMethod ?? .project,
-                projectHourlyRateCents: proj?.hourlyRateCents ?? 0,
-                projectTaskBillable: pt?.billable ?? (task?.defaultBillable ?? true),
-                projectTaskRateCents: pt?.hourlyRateCents,
-                taskDefaultRateCents: task?.defaultHourlyRateCents ?? 0,
-                projectMemberRateCents: pm?.hourlyRateOverrideCents,
-                memberDefaultRateCents: member?.defaultBillableRateCents ?? 0
-            ))
-            let costHistory = try MemberCostRate
-                .filter(Column("workspace_id") == workspace.id && Column("member_id") == workspace.currentMemberID && Column("deleted_at") == nil)
-                .fetchAll(db)
-                .map { CostRatePoint(effectiveFrom: $0.effectiveFrom, rateCents: $0.rateCents) }
-            let costRate = RateResolver.resolveCostRate(history: costHistory, entryDate: entryDate)
-
+            let rates = try Self.resolveRates(db, workspaceID: workspace.id, memberID: workspace.currentMemberID, projectID: projectID, taskID: taskID, entryDate: entryDate, nonBillable: nonBillable)
             let entry = TimeEntry(
                 workspaceID: workspace.id,
                 memberID: workspace.currentMemberID,
@@ -377,67 +379,21 @@ public struct WorkspaceRepository: Sendable {
                 taskID: taskID,
                 entryDate: entryDate,
                 notes: notes,
-                billable: resolved.billable,
-                billableRateCents: resolved.rateCents,
-                costRateCents: costRate
+                billable: rates.billable,
+                nonBillable: nonBillable,
+                billableRateCents: rates.billableCents,
+                costRateCents: rates.costCents
             )
             try entry.insert(db)
             createdEntry = entry
 
             if enqueue {
-                let payload: [String: String] = [
-                    "id": entry.id,
-                    "project_id": entry.projectID,
-                    "task_id": entry.taskID,
-                    "entry_date": entry.entryDate,
-                    "notes": entry.notes,
-                ]
-                let data = try JSONEncoder().encode(payload)
-                try PendingMutation(
-                    workspaceID: workspace.id,
-                    mutationType: "entry.upsert",
-                    entityID: entry.id,
-                    payloadJSON: String(decoding: data, as: UTF8.self),
-                    createdAt: nowStr
-                ).insert(db)
+                try Self.enqueueEntry(db, entry, at: nowStr)
             }
-
             if let mins = initialMinutes, mins > 0 {
-                let start = now.addingTimeInterval(-Double(mins * 60))
-                let seg = TimeSegment(
-                    workspaceID: workspace.id,
-                    timeEntryID: entry.id,
-                    startedAt: DateFormatting.iso(start),
-                    endedAt: nowStr,
-                    source: "manual"
-                )
+                let seg = Self.finishedSegment(minutes: mins, on: entryDate, entry: entry, now: now)
                 try seg.insert(db)
-                if enqueue {
-                    let startPayload = try JSONEncoder().encode([
-                        "segment_id": seg.id,
-                        "time_entry_id": entry.id,
-                        "started_at": seg.startedAt,
-                        "source": "manual",
-                    ])
-                    try PendingMutation(
-                        workspaceID: workspace.id,
-                        mutationType: "timer.start",
-                        entityID: entry.id,
-                        payloadJSON: String(decoding: startPayload, as: UTF8.self),
-                        createdAt: nowStr
-                    ).insert(db)
-                    let stopPayload = try JSONEncoder().encode([
-                        "segment_id": seg.id,
-                        "ended_at": nowStr,
-                    ])
-                    try PendingMutation(
-                        workspaceID: workspace.id,
-                        mutationType: "timer.stop",
-                        entityID: entry.id,
-                        payloadJSON: String(decoding: stopPayload, as: UTF8.self),
-                        createdAt: nowStr
-                    ).insert(db)
-                }
+                if enqueue { try Self.enqueueSegment(db, seg, at: nowStr) }
             }
         }
 
@@ -498,129 +454,6 @@ public struct WorkspaceRepository: Sendable {
                     createdAt: nowStr
                 ).insert(db)
             }
-        }
-    }
-
-    public func createLocalInvoice(
-        workspace: Workspace,
-        clientID: String,
-        fromDate: String,
-        toDate: String,
-        issueDate: String,
-        dueDate: String,
-        grouping: GroupingMode,
-        rounding: RoundingMode,
-        includeNotes: Bool,
-        taxPercentBps: Int64 = 0,
-        discountPercentBps: Int64 = 0,
-        notes: String = ""
-    ) throws -> (Invoice, [InvoiceLineItem]) {
-        let allEntries = try entries(workspaceID: workspace.id, fromDate: fromDate, toDate: toDate)
-        let clients = try listClients(workspaceID: workspace.id, includeArchived: true)
-        guard let client = clients.first(where: { $0.id == clientID }) else {
-            throw TallyUserError("Select a client before creating an invoice.")
-        }
-        let projectsByID = Dictionary(uniqueKeysWithValues: try listProjects(workspaceID: workspace.id, includeArchived: true).map { ($0.id, $0) })
-
-        let eligible = allEntries.filter { detail in
-            guard detail.entry.billable,
-                  detail.entry.invoiceID == nil,
-                  projectsByID[detail.entry.projectID]?.clientID == clientID else {
-                return false
-            }
-            return detail.totalMinutes() > 0
-        }
-        guard !eligible.isEmpty else {
-            throw TallyUserError("There are no uninvoiced billable entries in that date range.")
-        }
-
-        let projections = eligible.map { d in
-            BillableEntryProjection(
-                id: d.entry.id,
-                entryDate: d.entry.entryDate,
-                projectID: d.entry.projectID,
-                projectName: d.projectName,
-                taskID: d.entry.taskID,
-                taskName: d.taskName,
-                memberID: d.entry.memberID,
-                memberName: d.memberName,
-                notes: d.entry.notes,
-                durationMinutes: d.totalMinutes(),
-                billableRateCents: d.entry.billableRateCents
-            )
-        }
-        let computed = InvoiceBuilder.build(
-            entries: projections,
-            grouping: grouping,
-            rounding: rounding,
-            discountBps: discountPercentBps,
-            taxBps: taxPercentBps,
-            includeNotes: includeNotes
-        )
-
-        var createdInvoice: Invoice?
-        var createdLines: [InvoiceLineItem] = []
-
-        try db.queue.write { db in
-            guard var ws = try Workspace.fetchOne(db, key: workspace.id) else { return }
-            let numStr = String(format: "%@%04d", ws.invoicePrefix, ws.nextInvoiceNumber)
-            ws.nextInvoiceNumber += 1
-            try ws.update(db)
-
-            let invoice = Invoice(
-                workspaceID: ws.id,
-                clientID: client.id,
-                invoiceNumber: numStr,
-                status: .draft,
-                issueDate: issueDate,
-                dueDate: dueDate,
-                currency: client.currency,
-                groupingMode: grouping,
-                roundingMode: rounding,
-                taxPercentBps: taxPercentBps,
-                discountPercentBps: discountPercentBps,
-                subtotalCents: computed.subtotalCents,
-                taxCents: computed.taxCents,
-                totalCents: computed.totalCents,
-                notes: notes
-            )
-            try invoice.insert(db)
-            createdInvoice = invoice
-
-            for (idx, line) in computed.lines.enumerated() {
-                let item = InvoiceLineItem(
-                    workspaceID: ws.id,
-                    invoiceID: invoice.id,
-                    sortOrder: idx,
-                    description: line.description,
-                    quantityMinutes: line.quantityMinutes,
-                    unitRateCents: line.unitRateCents,
-                    amountCents: line.amountCents
-                )
-                try item.insert(db)
-                createdLines.append(item)
-            }
-
-            for detail in eligible {
-                try db.execute(
-                    sql: "UPDATE time_entries SET invoice_id = ?, locked_reason = 'invoiced' WHERE id = ?",
-                    arguments: [invoice.id, detail.entry.id]
-                )
-            }
-        }
-        return (createdInvoice!, createdLines)
-    }
-
-    public func voidLocalInvoice(workspaceID: String, invoiceID: String) throws {
-        try db.queue.write { db in
-            try db.execute(
-                sql: "UPDATE invoices SET status = 'void' WHERE id = ? AND workspace_id = ?",
-                arguments: [invoiceID, workspaceID]
-            )
-            try db.execute(
-                sql: "UPDATE time_entries SET invoice_id = NULL, locked_reason = 'none' WHERE workspace_id = ? AND invoice_id = ?",
-                arguments: [workspaceID, invoiceID]
-            )
         }
     }
 

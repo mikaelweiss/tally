@@ -1,0 +1,145 @@
+import Foundation
+import GRDB
+import Testing
+@testable import TallyCore
+
+private struct Studio {
+    let db: TallyDatabase
+    let repo: WorkspaceRepository
+    var ws: Workspace
+    let project: Project
+    let task: TaskItem
+
+    init(shared: Bool = false) throws {
+        db = try TallyDatabase.inMemory()
+        repo = WorkspaceRepository(db: db)
+        ws = try repo.createLocalWorkspace(name: "Studio", ownerName: "Mikael", initialClientName: "Northstar", initialProjectName: "App", initialHourlyRateCents: 15000)
+        project = try #require(try repo.listProjects(workspaceID: ws.id).first)
+        task = try #require(try repo.listTasks(workspaceID: ws.id).first)
+        if shared {
+            ws.connectionMode = .selfHosted
+            try repo.updateWorkspace(ws)
+        }
+    }
+
+    func entry(_ id: String) throws -> TimeEntryDetail {
+        try #require(try repo.entries(workspaceID: ws.id, fromDate: "2000-01-01", toDate: "2100-01-01").first { $0.id == id })
+    }
+
+    func outbox() throws -> [String] {
+        try db.queue.read { try PendingMutation.order(Column("created_at").asc, Column.rowID.asc).fetchAll($0).map(\.mutationType) }
+    }
+}
+
+@Test func aTeammatesTimerIsNeitherShownNorStopped() throws {
+    let s = try Studio(shared: true)
+    let theirs = TimeEntry(id: "theirs", workspaceID: s.ws.id, memberID: "dana", projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-09")
+    try s.db.queue.write { db in
+        try theirs.insert(db)
+        try TimeSegment(id: "dana-live", workspaceID: s.ws.id, timeEntryID: "theirs", startedAt: "2026-12-09T15:00:00Z").insert(db)
+    }
+    #expect(try s.repo.activeTimer(workspaceID: s.ws.id, memberID: s.ws.currentMemberID) == nil)
+
+    let mine = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-09", notes: "", startImmediately: true)
+    #expect(try s.repo.activeTimer(workspaceID: s.ws.id, memberID: s.ws.currentMemberID)?.id == mine.id)
+    #expect(try s.entry("theirs").runningSegment?.id == "dana-live")
+}
+
+@Test func addingPastTimeQueuesAFinishedSpanNotATimer() throws {
+    let s = try Studio(shared: true)
+    let entry = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-01", notes: "", initialMinutes: 90)
+    #expect(try s.outbox() == ["entry.upsert", "segment.upsert"])
+    let detail = try s.entry(entry.id)
+    #expect(detail.totalMinutes() == 90)
+    let start = try #require(detail.segments.first.flatMap { DateFormatting.parseISO($0.startedAt) })
+    #expect(DateFormatting.ymd(start) == "2026-12-01")
+}
+
+@Test func editingAnEntryReplacesItsTimeAndReprices() throws {
+    let s = try Studio(shared: true)
+    let entry = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-08", notes: "", initialMinutes: 60)
+    try s.db.queue.write { _ = try PendingMutation.deleteAll($0) }
+
+    let start = Date(timeIntervalSince1970: 1_796_740_000)
+    var edit = TimeEntryEdit(try s.entry(entry.id))
+    edit.notes = "Homepage"
+    edit.nonBillable = true
+    edit.spans = [TimeSpanEdit(start: start, end: start.addingTimeInterval(45 * 60))]
+    try s.repo.updateEntry(workspace: s.ws, entryID: entry.id, edit: edit)
+
+    let saved = try s.entry(entry.id)
+    #expect(saved.totalMinutes() == 45)
+    #expect(saved.segments.count == 1)
+    #expect(!saved.entry.billable && saved.entry.billableRateCents == 0)
+    #expect(try s.outbox() == ["entry.upsert", "segment.delete", "segment.upsert"])
+
+    edit.spans[0].end = start.addingTimeInterval(-60)
+    #expect(throws: TallyUserError.self) { try s.repo.updateEntry(workspace: s.ws, entryID: entry.id, edit: edit) }
+}
+
+@Test func localRateChangesSkipInvoicedAndWaivedTime() async throws {
+    let s = try Studio()
+    let client = try #require(try s.repo.listClients(workspaceID: s.ws.id).first)
+    let billed = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-11-30", notes: "", initialMinutes: 60)
+    _ = try s.repo.createLocalInvoice(workspace: s.ws, options: InvoiceOptions(clientID: client.id, fromDate: "2026-11-01", toDate: "2026-11-30", issueDate: "2026-12-01", dueDate: "2026-12-31"))
+    let open = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-08", notes: "", initialMinutes: 60)
+    let waived = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-08", notes: "", nonBillable: true, initialMinutes: 60)
+
+    var project = s.project
+    project.hourlyRateCents = 20000
+    try await WorkspaceCatalog(repo: s.repo, workspace: s.ws, api: nil).save(project)
+    #expect(try s.entry(billed.id).entry.billableRateCents == 15000)
+    #expect(try s.entry(open.id).entry.billableRateCents == 20000)
+    #expect(try s.entry(waived.id).entry.billable == false)
+}
+
+@Test func runningTimersWaitForTheNextInvoice() throws {
+    let s = try Studio()
+    let client = try #require(try s.repo.listClients(workspaceID: s.ws.id).first)
+    let hourAgo = Date().addingTimeInterval(-3600)
+    let today = DateFormatting.ymd(hourAgo)
+    try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: today, notes: "", startImmediately: true, now: hourAgo)
+    let options = InvoiceOptions(clientID: client.id, fromDate: today, toDate: today, issueDate: today, dueDate: today)
+    #expect(try s.repo.previewInvoice(workspace: s.ws, options: options).entryIDs.isEmpty)
+    #expect(throws: TallyUserError.self) { try s.repo.createLocalInvoice(workspace: s.ws, options: options) }
+}
+
+@Test func membersOnlyListProjectsTheyAreOn() throws {
+    let s = try Studio(shared: true)
+    #expect(try s.repo.listProjects(workspaceID: s.ws.id, assignedTo: "dana").isEmpty)
+    try s.db.queue.write { try ProjectMember(workspaceID: s.ws.id, projectID: s.project.id, memberID: "dana").insert($0) }
+    #expect(try s.repo.listProjects(workspaceID: s.ws.id, assignedTo: "dana").map(\.id) == [s.project.id])
+}
+
+@Test(arguments: [
+    ("1:30", 90), ("0:05", 5), (":45", 45), ("1.5", 90), ("2", 120), ("1h 30m", 90), ("90m", 90), ("1.5h", 90), ("2 hours", 120),
+] as [(String, Int64)])
+func durationsReadTheWayPeopleTypeThem(text: String, minutes: Int64) {
+    #expect(TimeMath.parseMinutes(text) == minutes)
+}
+
+@Test(arguments: ["", "abc", "1:75", "-2", "1:30:00"])
+func nonsenseDurationsAreRefused(text: String) {
+    #expect(TimeMath.parseMinutes(text) == nil)
+}
+
+@Test func inviteLinksSurviveSharingAndRefuseOtherURLs() {
+    let link = InviteLink(server: URL(string: "http://100.84.12.7:8080")!, code: "K7QM-2F9X")
+    #expect(InviteLink(" \(link.url.absoluteString)\n") == link)
+    #expect(InviteLink("https://example.com/join?server=https://a.b&code=1") == nil)
+    #expect(InviteLink("tally://join?server=file:///etc/passwd&code=1") == nil)
+    #expect(InviteLink("tally://join?server=https://a.b") == nil)
+}
+
+@Test func printedInvoicesShowTheirLinesAndEscapeWhatPeopleType() {
+    let invoice = Invoice(workspaceID: "w", clientID: "c", invoiceNumber: "INV-0042", issueDate: "2026-12-01", dueDate: "2026-12-31", subtotalCents: 506000, totalCents: 506000, notes: "Thanks!")
+    let line = InvoiceLineItem(workspaceID: "w", invoiceID: invoice.id, sortOrder: 0, description: "App: Design\nHomepage", quantityMinutes: 1815, unitRateCents: 14000, amountCents: 423500)
+    let html = ExportRenderer.renderInvoiceHTML(
+        invoice: invoice, lines: [line], client: Client(workspaceID: "w", name: "<b>Smith & Co</b>"),
+        business: BusinessProfile(companyName: "Weiss Solutions", email: "billing@example.com")
+    )
+    for text in ["App: Design", "Homepage", "30:15", "$140.00", "$4,235.00", "$5,060.00", "INV-0042", "&lt;b&gt;Smith &amp; Co&lt;/b&gt;", "billing@example.com", "Thanks!"] {
+        #expect(html.contains(text), "missing \(text)")
+    }
+    #expect(!html.contains("SQL") && !html.contains("<b>Smith"))
+}

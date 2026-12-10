@@ -22,6 +22,8 @@ final class AppStore {
     var tasks: [TaskItem] = []
     var members: [WorkspaceMember] = []
     var invoices: [Invoice] = []
+    var projectMembers: [ProjectMember] = []
+    var timesheetWeeks: [TimesheetWeek] = []
     var dayEntries: [TimeEntryDetail] = []
     var weekDays: [DayTotal] = []
     var weekTotalMinutes: Int64 = 0
@@ -45,7 +47,7 @@ final class AppStore {
 
     private init() {
         let db: TallyDatabase
-        if let url = try? TallyDatabase.defaultAppSupportURL(),
+        if let url = try? Self.databaseURL(),
            let diskDB = try? TallyDatabase(path: url.path) {
             db = diskDB
         } else {
@@ -58,6 +60,68 @@ final class AppStore {
         idleMonitor.start(appStore: self)
     }
 
+    private static func databaseURL() throws -> URL {
+        #if DEBUG
+        if let folder = ProcessInfo.processInfo.environment["TALLY_DATA_DIR"] {
+            return URL(fileURLWithPath: folder).appendingPathComponent("tally.sqlite")
+        }
+        #endif
+        return try TallyDatabase.defaultAppSupportURL()
+    }
+
+    var isAdmin: Bool { currentWorkspace?.currentRole != .member }
+    var isShared: Bool { currentWorkspace.map { $0.connectionMode != .local } ?? false }
+    var currency: String { currentWorkspace?.defaultCurrency ?? "USD" }
+
+    var weekStart: Date {
+        DateFormatting.weekStart(for: selectedDate, weekStartDay: currentWorkspace?.weekStartDay ?? 1)
+    }
+
+    /// Where the selected week is in the approval process, for the person using this Mac.
+    var selectedTimesheet: TimesheetWeek? {
+        let start = DateFormatting.ymd(weekStart)
+        return timesheetWeeks.first { $0.memberID == currentWorkspace?.currentMemberID && $0.weekStartDate == start }
+    }
+
+    var weeksToApprove: [TimesheetWeek] {
+        timesheetWeeks.filter { $0.status == .submitted }
+    }
+
+    /// What to suggest for a new entry.
+    var mostRecentEntry: TimeEntryDetail? {
+        guard let ws = currentWorkspace else { return nil }
+        let monthAgo = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
+        let recent = (try? repo.entries(workspaceID: ws.id, fromDate: DateFormatting.ymd(monthAgo), toDate: DateFormatting.ymd(now), memberID: ws.currentMemberID)) ?? []
+        return recent
+            .filter { detail in projects.contains { $0.id == detail.entry.projectID } && tasks.contains { $0.id == detail.entry.taskID } }
+            .max { ($0.segments.last?.startedAt ?? "") < ($1.segments.last?.startedAt ?? "") }
+    }
+
+    /// A client by ID, archived or not.
+    func anyClient(_ id: String) -> Client? {
+        client(id) ?? currentWorkspace.flatMap { ws in
+            (try? repo.listClients(workspaceID: ws.id, includeArchived: true))?.first { $0.id == id }
+        }
+    }
+
+    func clientName(_ id: String) -> String { anyClient(id)?.name ?? "" }
+
+    /// Everyone's hours so far this month for the entries that match.
+    func monthHours(where matches: (TimeEntryDetail) -> Bool) -> String {
+        guard let ws = currentWorkspace, let month = Calendar.current.dateInterval(of: .month, for: now) else { return "0:00" }
+        let entries = (try? repo.entries(workspaceID: ws.id, fromDate: DateFormatting.ymd(month.start), toDate: DateFormatting.ymd(now))) ?? []
+        return TimeMath.formatHM(minutes: entries.filter(matches).reduce(0) { $0 + $1.totalMinutes(asOf: now) })
+    }
+
+    func minutes(in week: TimesheetWeek) -> Int64 {
+        guard let start = DateFormatting.parseYMD(week.weekStartDate) else { return 0 }
+        let rows = (try? repo.weekByProject(workspaceID: week.workspaceID, memberID: week.memberID, weekStart: start, asOf: now)) ?? []
+        return rows.reduce(0) { $0 + $1.total }
+    }
+
+    func member(_ id: String) -> WorkspaceMember? { members.first { $0.id == id } }
+    func client(_ id: String) -> Client? { clients.first { $0.id == id } }
+
     private func startClock() {
         tickTimer?.invalidate()
         tickTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -69,6 +133,11 @@ final class AppStore {
     }
 
     func reloadAll() {
+        reloadFromDisk()
+        restartSSEIfNeeded()
+    }
+
+    private func reloadFromDisk() {
         workspaces = (try? repo.listWorkspaces()) ?? []
         if let current = currentWorkspace, let updated = workspaces.first(where: { $0.id == current.id }) {
             currentWorkspace = updated
@@ -76,7 +145,6 @@ final class AppStore {
             currentWorkspace = workspaces.first
         }
         refreshCurrentWorkspaceData()
-        restartSSEIfNeeded()
     }
 
     func selectWorkspace(_ workspace: Workspace) {
@@ -100,15 +168,18 @@ final class AppStore {
     func refreshCurrentWorkspaceData() {
         guard let ws = currentWorkspace else {
             clients = []; projects = []; tasks = []; members = []; invoices = []
+            projectMembers = []; timesheetWeeks = []
             dayEntries = []; weekDays = []; weekTotalMinutes = 0; activeTimer = nil
             pendingMutationCount = 0
             return
         }
         clients = (try? repo.listClients(workspaceID: ws.id)) ?? []
-        projects = (try? repo.listProjects(workspaceID: ws.id)) ?? []
+        projects = (try? repo.listProjects(workspaceID: ws.id, assignedTo: ws.currentRole == .member ? ws.currentMemberID : nil)) ?? []
         tasks = (try? repo.listTasks(workspaceID: ws.id)) ?? []
         members = (try? repo.listMembers(workspaceID: ws.id)) ?? []
         invoices = (try? repo.listInvoices(workspaceID: ws.id)) ?? []
+        projectMembers = (try? repo.listProjectMembers(workspaceID: ws.id)) ?? []
+        timesheetWeeks = (try? repo.listTimesheetWeeks(workspaceID: ws.id)) ?? []
         pendingMutationCount = (try? repo.pendingMutationCount(workspaceID: ws.id)) ?? 0
         refreshWeekAndDay()
     }
@@ -116,12 +187,12 @@ final class AppStore {
     func refreshWeekAndDay() {
         guard let ws = currentWorkspace else { return }
         let ymd = DateFormatting.ymd(selectedDate)
-        dayEntries = (try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd)) ?? []
-        if let wk = try? repo.weekTotals(workspaceID: ws.id, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
+        dayEntries = ((try? repo.entries(workspaceID: ws.id, fromDate: ymd, toDate: ymd, memberID: ws.currentMemberID)) ?? []).newestFirst
+        if let wk = try? repo.weekTotals(workspaceID: ws.id, memberID: ws.currentMemberID, anchorDate: selectedDate, weekStartDay: ws.weekStartDay, asOf: now) {
             weekDays = wk.days
             weekTotalMinutes = wk.totalMinutes
         }
-        activeTimer = try? repo.activeTimer(workspaceID: ws.id)
+        activeTimer = try? repo.activeTimer(workspaceID: ws.id, memberID: ws.currentMemberID)
     }
 
     func toggleTimer(for detail: TimeEntryDetail) {
@@ -138,67 +209,80 @@ final class AppStore {
                 enqueueOutbox: ws.connectionMode != .local
             )
         }
-        now = Date()
-        refreshCurrentWorkspaceData()
-        Task { await syncNow() }
+        refreshAfterTimeChange()
     }
 
-    func createQuickEntry(projectID: String, taskID: String, notes: String, durationMinutes: Int64?, startNow: Bool) {
+    func createEntry(projectID: String, taskID: String, notes: String, date: Date, nonBillable: Bool = false, minutes: Int64? = nil) throws {
         guard let ws = currentWorkspace else { return }
-        _ = try? repo.createEntry(
+        try repo.createEntry(
             workspace: ws,
             projectID: projectID,
             taskID: taskID,
-            entryDate: DateFormatting.ymd(selectedDate),
+            entryDate: DateFormatting.ymd(date),
             notes: notes,
-            initialMinutes: durationMinutes,
-            startImmediately: startNow,
+            nonBillable: nonBillable,
+            initialMinutes: minutes,
+            startImmediately: minutes == nil,
             source: "macos",
             now: Date()
         )
-        now = Date()
-        refreshCurrentWorkspaceData()
-        Task { await syncNow() }
+        refreshAfterTimeChange()
+    }
+
+    func updateEntry(_ entryID: String, edit: TimeEntryEdit) throws {
+        guard let ws = currentWorkspace else { return }
+        try repo.updateEntry(workspace: ws, entryID: entryID, edit: edit)
+        refreshAfterTimeChange()
     }
 
     func deleteEntry(_ entryID: String) {
         guard let ws = currentWorkspace else { return }
         try? repo.deleteEntry(workspace: ws, entryID: entryID)
-        refreshCurrentWorkspaceData()
-        Task { await syncNow() }
+        refreshAfterTimeChange()
     }
 
     func applyIdleResolution(action: IdleAction, prompt: IdleMonitor.PendingIdlePrompt) {
         guard let ws = currentWorkspace else { return }
-        let adjusted = IdleAdjuster.apply(
+        let result = IdleAdjuster.apply(
             action: action,
             runningSegment: prompt.runningSegment,
             idleStartedAt: prompt.idleStartedAt,
             resumedAt: Date()
         )
-        try? database.queue.write { db in
-            try adjusted.updatedOriginalSegment.update(db)
-            if let moved = adjusted.movedIdleSegment {
-                try moved.insert(db)
-            }
-            if let continued = adjusted.replacementRunningSegment {
-                try continued.insert(db)
-            }
-        }
+        try? repo.applyIdleAdjustment(workspace: ws, result: result)
+        refreshAfterTimeChange()
+    }
+
+    private func refreshAfterTimeChange() {
         now = Date()
         refreshCurrentWorkspaceData()
         Task { await syncNow() }
     }
 
-    func completeLocalOnboarding(ownerName: String, workspaceName: String, clientName: String, projectName: String, hourlyRateDollars: Double) throws {
-        let rateCents = Int64((hourlyRateDollars * 100.0).rounded())
+    /// Makes a change that affects the whole workspace.
+    func change(_ operation: (WorkspaceCatalog) async throws -> Void) async throws {
+        guard let ws = currentWorkspace else { return }
+        try await operation(WorkspaceCatalog(repo: repo, workspace: ws, api: apiClientForCurrentWorkspace()))
+        reloadFromDisk()
+    }
+
+    /// Moves a workspace from this Mac to a server, keeping its history.
+    func move(_ workspace: Workspace, to server: URL, mode: WorkspaceConnectionMode, token: String) async throws {
+        let result = try await TallyAPIClient(baseURL: server, token: token).importLocalWorkspace(from: repo, workspace: workspace)
+        KeychainStore.saveToken(token, forWorkspace: workspace.id)
+        currentWorkspace = try repo.finishMove(workspace: workspace, mode: mode, serverURL: server.absoluteString, memberID: result.memberID)
+        reloadAll()
+        await syncNow()
+    }
+
+    func completeLocalOnboarding(ownerName: String, workspaceName: String, clientName: String, projectName: String, hourlyRateCents: Int64) throws {
         let ws = try repo.createLocalWorkspace(
             name: workspaceName.isEmpty ? ownerName : workspaceName,
             ownerName: ownerName,
             businessProfile: BusinessProfile(companyName: workspaceName.isEmpty ? ownerName : workspaceName),
             initialClientName: clientName,
             initialProjectName: projectName,
-            initialHourlyRateCents: rateCents
+            initialHourlyRateCents: hourlyRateCents
         )
         reloadAll()
         selectWorkspace(ws)
@@ -253,7 +337,7 @@ final class AppStore {
             if let first = notices.first {
                 syncNotice = first
             }
-            refreshCurrentWorkspaceData()
+            reloadFromDisk()
         } catch {
             isOffline = true
         }

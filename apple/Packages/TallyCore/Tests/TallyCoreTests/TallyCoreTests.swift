@@ -185,49 +185,23 @@ import Testing
     #expect(report.costCents == 16000)
     #expect(report.profitCents == 14000)
 
-    let (inv1, lines1) = try repo.createLocalInvoice(
-        workspace: ws,
-        clientID: client.id,
-        fromDate: "2026-12-01",
-        toDate: "2026-12-31",
-        issueDate: "2026-12-09",
-        dueDate: "2027-01-08",
-        grouping: .task,
-        rounding: .none,
-        includeNotes: true
+    let options = InvoiceOptions(
+        clientID: client.id, fromDate: "2026-12-01", toDate: "2026-12-31", issueDate: "2026-12-09", dueDate: "2027-01-08", includeNotes: true
     )
+    let inv1 = try repo.createLocalInvoice(workspace: ws, options: options)
+    let lines1 = try repo.invoiceLineItems(invoiceID: inv1.id)
     #expect(inv1.invoiceNumber == "INV-0001")
     #expect(lines1.count == 1)
     #expect(inv1.totalCents == 30000)
 
     // Attempting to invoice the same entries again must throw.
     #expect(throws: TallyUserError.self) {
-        _ = try repo.createLocalInvoice(
-            workspace: ws,
-            clientID: client.id,
-            fromDate: "2026-12-01",
-            toDate: "2026-12-31",
-            issueDate: "2026-12-09",
-            dueDate: "2027-01-08",
-            grouping: .task,
-            rounding: .none,
-            includeNotes: true
-        )
+        _ = try repo.createLocalInvoice(workspace: ws, options: options)
     }
 
     // Voiding releases entries and next invoice gets INV-0002.
     try repo.voidLocalInvoice(workspaceID: ws.id, invoiceID: inv1.id)
-    let (inv2, _) = try repo.createLocalInvoice(
-        workspace: ws,
-        clientID: client.id,
-        fromDate: "2026-12-01",
-        toDate: "2026-12-31",
-        issueDate: "2026-12-09",
-        dueDate: "2027-01-08",
-        grouping: .task,
-        rounding: .none,
-        includeNotes: true
-    )
+    let inv2 = try repo.createLocalInvoice(workspace: ws, options: options)
     #expect(inv2.invoiceNumber == "INV-0002")
 
     // CSV properly quotes notes containing commas.

@@ -99,13 +99,13 @@ public enum InvoiceBuilder {
                 desc = e.memberName
             case .detailed:
                 key = "d:\(e.id)"
-                desc = "\(e.projectName) — \(e.taskName) (\(e.entryDate))"
+                desc = "\(e.projectName): \(e.taskName) (\(e.entryDate))"
             case .total:
                 key = "total"
                 desc = "Professional Services"
             case .task:
                 key = "t:\(e.projectID):\(e.taskID):\(e.billableRateCents)"
-                desc = "\(e.taskName) — \(e.projectName)"
+                desc = "\(e.projectName): \(e.taskName)"
             }
 
             let bucket: Bucket
