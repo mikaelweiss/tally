@@ -255,7 +255,16 @@ struct WideButton: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(isPrimary && isEnabled ? Color.tallyButton : .tallyFill, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressedStyle())
+    }
+
+    /// The plain style fades a disabled button until it can't be read.
+    private struct PressedStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.7 : 1)
+        }
     }
 }
 

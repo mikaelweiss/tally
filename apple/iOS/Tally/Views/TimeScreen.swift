@@ -140,11 +140,18 @@ struct TimeScreen: View {
                 Text(store.activeTimer != nil ? "Stop your timer to submit the week."
                     : store.isOffline ? "Connect to the internet to submit the week."
                     : "An admin reviews it. You can make changes until it’s approved.")
+                    .foregroundStyle(Color.tallySecondary)
             }
         case .submitted:
             Section { Text("You submitted this week. You can change it until it’s approved.").foregroundStyle(Color.tallySecondary) }
         case .approved:
-            Section { Label("This week was approved.", systemImage: "checkmark.circle.fill").foregroundStyle(Color.tallySecondary, Color.tallySuccess) }
+            Section {
+                Label {
+                    Text("This week was approved.").foregroundStyle(Color.tallySecondary)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.tallySuccess)
+                }
+            }
         }
     }
 
