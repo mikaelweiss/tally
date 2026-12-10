@@ -28,7 +28,7 @@ jobs:
 
       - name: Generate Xcode project
         run: |
-          cd apple/macOS
+          cd apple
           xcodegen generate --spec project.yml --quiet
 
       - name: Import Developer ID certificate
@@ -51,7 +51,7 @@ jobs:
       - name: Build and archive
         run: |
           xcodebuild clean archive \
-            -project apple/macOS/Tally.xcodeproj \
+            -project apple/Tally.xcodeproj \
             -scheme Tally \
             -destination 'generic/platform=macOS' \
             -archivePath "$RUNNER_TEMP/Tally.xcarchive" \

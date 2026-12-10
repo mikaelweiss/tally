@@ -3,15 +3,15 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-IOS_DIR="$ROOT_DIR/apple/iOS"
+APPLE_DIR="$ROOT_DIR/apple"
 ARCHIVE_PATH="/tmp/TallyMobile.xcarchive"
 EXPORT_PATH="/tmp/TallyMobileExport"
 
-cd "$IOS_DIR"
+cd "$APPLE_DIR"
 xcodegen generate --spec project.yml --quiet
 
 xcodebuild clean archive \
-  -project TallyMobile.xcodeproj \
+  -project Tally.xcodeproj \
   -scheme TallyMobile \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE_PATH"
