@@ -5,176 +5,183 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
-	"sync"
+	"strings"
 	"time"
 )
 
-// ForgottenTimerAlert represents an actionable APNs push payload for a long-running timer.
-type ForgottenTimerAlert struct {
-	DeviceToken    string `json:"device_token"`
-	WorkspaceID    string `json:"workspace_id"`
-	SegmentID      string `json:"segment_id"`
-	ProjectName    string `json:"project_name"`
-	TaskName       string `json:"task_name"`
-	ElapsedMinutes int    `json:"elapsed_minutes"`
-	Category       string `json:"category"`
+// DefaultRelayURL is the relay that holds the Tally app's push key, so self-hosted servers need none.
+const DefaultRelayURL = "https://tally-push.campingmikael.workers.dev"
+
+const bundleID = "org.weisssolutions.tally"
+
+// ErrDeviceGone means Apple no longer delivers to a device.
+var ErrDeviceGone = errors.New("device no longer accepts notifications")
+
+// Reminder tells someone their timer has been running for a while.
+type Reminder struct {
+	DeviceToken string
+	WorkspaceID string
+	SegmentID   string
+	ProjectName string
+	Elapsed     time.Duration
 }
 
-// PushSender forwards forgotten-timer alerts to Apple APNs (typically via the stateless Cloudflare Worker relay).
-type PushSender interface {
-	SendForgottenTimer(ctx context.Context, alert ForgottenTimerAlert) error
+type Sender interface {
+	Send(ctx context.Context, reminder Reminder) error
 }
 
-// RelayPushSender forwards alerts to the stateless Cloudflare Worker APNs push relay.
-type RelayPushSender struct {
-	RelayURL   string
-	Secret     string
-	HTTPClient *http.Client
+// Relay sends reminders through the Cloudflare Worker in push-relay.
+type Relay struct {
+	url  string
+	http *http.Client
 }
 
-func NewRelayPushSender(relayURL, secret string) *RelayPushSender {
-	return &RelayPushSender{
-		RelayURL:   relayURL,
-		Secret:     secret,
-		HTTPClient: &http.Client{Timeout: 10 * time.Second},
+func NewRelay(url string) *Relay {
+	return &Relay{url: strings.TrimRight(url, "/") + "/v1/push", http: &http.Client{Timeout: 15 * time.Second}}
+}
+
+func (r *Relay) Send(ctx context.Context, reminder Reminder) error {
+	hours := "1 hour"
+	if h := int(reminder.Elapsed.Hours()); h != 1 {
+		hours = fmt.Sprintf("%d hours", h)
 	}
-}
-
-func (r *RelayPushSender) SendForgottenTimer(ctx context.Context, alert ForgottenTimerAlert) error {
-	body, err := json.Marshal(alert)
+	body, err := json.Marshal(map[string]any{
+		"token": reminder.DeviceToken,
+		"headers": map[string]string{
+			"apns-topic":       bundleID,
+			"apns-push-type":   "alert",
+			"apns-priority":    "10",
+			"apns-collapse-id": reminder.SegmentID,
+		},
+		"payload": map[string]any{
+			"aps": map[string]any{
+				"alert": map[string]string{
+					"title": fmt.Sprintf("Still working on %s?", reminder.ProjectName),
+					"body":  fmt.Sprintf("Your timer has been running for %s.", hours),
+				},
+				"sound":    "default",
+				"category": "FORGOTTEN_TIMER",
+			},
+			"workspace_id": reminder.WorkspaceID,
+		},
+	})
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.RelayURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if r.Secret != "" {
-		req.Header.Set("Authorization", "Bearer "+r.Secret)
-	}
-	resp, err := r.HTTPClient.Do(req)
+	resp, err := r.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("push relay status %d", resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		return nil
 	}
-	return nil
+	var answer struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&answer)
+	if resp.StatusCode == http.StatusGone || answer.Reason == "BadDeviceToken" || answer.Reason == "DeviceTokenNotForTopic" {
+		return ErrDeviceGone
+	}
+	return fmt.Errorf("push relay: %d %s", resp.StatusCode, answer.Reason)
 }
 
-// Watchdog scans running timer segments and alerts iOS devices once a segment exceeds its threshold.
+// Watchdog reminds people about timers that have run past the time they chose.
 type Watchdog struct {
 	db     *sql.DB
-	sender PushSender
+	sender Sender
 	clock  func() time.Time
-
-	mu      sync.Mutex
-	alerted map[string]struct{} // key: segment_id + ":" + device_token
 }
 
-func New(db *sql.DB, sender PushSender, clock func() time.Time) *Watchdog {
-	if clock == nil {
-		clock = func() time.Time { return time.Now().UTC() }
-	}
-	return &Watchdog{
-		db:      db,
-		sender:  sender,
-		clock:   clock,
-		alerted: make(map[string]struct{}),
-	}
+func New(db *sql.DB, sender Sender, clock func() time.Time) *Watchdog {
+	return &Watchdog{db: db, sender: sender, clock: clock}
 }
 
-// Sweep inspects open segments once and returns how many alerts were sent.
+// Sweep sends every reminder that is due and returns how many were sent.
 func (w *Watchdog) Sweep(ctx context.Context) (int, error) {
-	if w.sender == nil {
-		return 0, nil
+	if _, err := w.db.ExecContext(ctx, `
+		DELETE FROM sent_reminders WHERE segment_id NOT IN (
+			SELECT id FROM time_segments WHERE ended_at IS NULL AND deleted_at IS NULL
+		)
+	`); err != nil {
+		return 0, err
 	}
+	due, err := w.due(ctx)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for _, reminder := range due {
+		err := w.sender.Send(ctx, reminder)
+		if errors.Is(err, ErrDeviceGone) {
+			if _, err := w.db.ExecContext(ctx, `DELETE FROM push_devices WHERE device_token = ?`, reminder.DeviceToken); err != nil {
+				return sent, err
+			}
+			continue
+		}
+		if err != nil {
+			log.Printf("send reminder: %v", err)
+			continue
+		}
+		if _, err := w.db.ExecContext(ctx, `
+			INSERT OR IGNORE INTO sent_reminders (segment_id, device_token) VALUES (?, ?)
+		`, reminder.SegmentID, reminder.DeviceToken); err != nil {
+			return sent, err
+		}
+		sent++
+	}
+	return sent, nil
+}
+
+func (w *Watchdog) due(ctx context.Context) ([]Reminder, error) {
 	rows, err := w.db.QueryContext(ctx, `
-		SELECT ts.id, ts.workspace_id, ts.started_at, p.name, t.name,
-		       pd.device_token, pd.forgotten_timer_minutes
+		SELECT ts.id, ts.workspace_id, ts.started_at, p.name, pd.device_token, pd.forgotten_timer_minutes
 		FROM time_segments ts
 		JOIN time_entries te ON te.id = ts.time_entry_id
 		JOIN workspace_members wm ON wm.id = te.member_id
 		JOIN projects p ON p.id = te.project_id
-		JOIN tasks t ON t.id = te.task_id
 		JOIN push_devices pd ON pd.user_id = wm.user_id
 		WHERE ts.ended_at IS NULL AND ts.deleted_at IS NULL AND te.deleted_at IS NULL
+		  AND wm.active = 1 AND wm.deleted_at IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM sent_reminders sr WHERE sr.segment_id = ts.id AND sr.device_token = pd.device_token
+		  )
 	`)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	defer rows.Close()
 
-	type candidate struct {
-		alert     ForgottenTimerAlert
-		startedAt string
-		threshold int
-	}
-	var candidates []candidate
+	var due []Reminder
 	for rows.Next() {
-		var c candidate
-		c.alert.Category = "FORGOTTEN_TIMER"
-		if err := rows.Scan(
-			&c.alert.SegmentID, &c.alert.WorkspaceID, &c.startedAt,
-			&c.alert.ProjectName, &c.alert.TaskName,
-			&c.alert.DeviceToken, &c.threshold,
-		); err != nil {
-			rows.Close()
-			return 0, err
+		var reminder Reminder
+		var startedAt string
+		var minutes int
+		if err := rows.Scan(&reminder.SegmentID, &reminder.WorkspaceID, &startedAt, &reminder.ProjectName, &reminder.DeviceToken, &minutes); err != nil {
+			return nil, err
 		}
-		candidates = append(candidates, c)
-	}
-	rows.Close()
-
-	now := w.clock().UTC()
-	activeKeys := make(map[string]struct{}, len(candidates))
-	sent := 0
-
-	for _, c := range candidates {
-		st, err := time.Parse(time.RFC3339Nano, c.startedAt)
+		started, err := time.Parse(time.RFC3339Nano, startedAt)
 		if err != nil {
 			continue
 		}
-		elapsed := int(now.Sub(st).Minutes())
-		if elapsed < c.threshold {
-			continue
-		}
-		key := c.alert.SegmentID + ":" + c.alert.DeviceToken
-		activeKeys[key] = struct{}{}
-
-		w.mu.Lock()
-		_, already := w.alerted[key]
-		w.mu.Unlock()
-		if already {
-			continue
-		}
-
-		c.alert.ElapsedMinutes = elapsed
-		if err := w.sender.SendForgottenTimer(ctx, c.alert); err != nil {
-			continue
-		}
-		w.mu.Lock()
-		w.alerted[key] = struct{}{}
-		w.mu.Unlock()
-		sent++
-	}
-
-	// Prune stopped segments so memory stays bounded.
-	w.mu.Lock()
-	for k := range w.alerted {
-		if _, stillActive := activeKeys[k]; !stillActive {
-			delete(w.alerted, k)
+		reminder.Elapsed = w.clock().Sub(started)
+		if reminder.Elapsed >= time.Duration(minutes)*time.Minute {
+			due = append(due, reminder)
 		}
 	}
-	w.mu.Unlock()
-
-	return sent, nil
+	return due, rows.Err()
 }
 
-// Run polls every interval until ctx is cancelled.
+// Run sweeps every interval until ctx is cancelled.
 func (w *Watchdog) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -183,7 +190,9 @@ func (w *Watchdog) Run(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = w.Sweep(ctx)
+			if _, err := w.Sweep(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("check long timers: %v", err)
+			}
 		}
 	}
 }

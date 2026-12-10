@@ -1,113 +1,118 @@
-// Stateless Cloudflare Worker APNs push relay for self-hosted Tally servers.
-// Stores zero user data; signs short-lived ES256 APNs JWTs and forwards forgotten-timer alerts.
+const HOST = "api.push.apple.com";
+const HEADERS = ["apns-topic", "apns-push-type", "apns-priority", "apns-expiration", "apns-collapse-id"];
+const MAX_PAYLOAD = 4096;
+const MAX_BODY = 8192;
 
-function base64url(bytes) {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function pemToArrayBuffer(pem) {
-  const b64 = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
-    .replace(/-----END PRIVATE KEY-----/g, "")
-    .replace(/\s+/g, "");
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
-}
-
-async function signAPNsJWT(keyPem, keyID, teamID) {
-  const enc = new TextEncoder();
-  const header = base64url(enc.encode(JSON.stringify({ alg: "ES256", kid: keyID })));
-  const claims = base64url(enc.encode(JSON.stringify({ iss: teamID, iat: Math.floor(Date.now() / 1000) })));
-  const input = `${header}.${claims}`;
-
-  const cryptoKey = await crypto.subtle.importKey(
-    "pkcs8",
-    pemToArrayBuffer(keyPem),
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["sign"]
-  );
-  const sig = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    cryptoKey,
-    enc.encode(input)
-  );
-  return `${input}.${base64url(new Uint8Array(sig))}`;
-}
-
-function formatDuration(minutes) {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h > 0 && m > 0) return `${h}h ${m}m`;
-  if (h > 0) return `${h} hour${h === 1 ? "" : "s"}`;
-  return `${m} min`;
-}
+const JWT_WINDOW = 30 * 60;
 
 export default {
   async fetch(request, env) {
-    if (request.method === "GET" && new URL(request.url).pathname === "/health") {
-      return Response.json({ ok: true });
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response("Tally push relay\n");
     }
-    if (request.method !== "POST") {
-      return new Response("Method Not Allowed", { status: 405 });
+    if (request.method !== "POST" || url.pathname !== "/v1/push") {
+      return reply(404, "NotFound");
     }
-    if (env.RELAY_SECRET) {
-      const auth = request.headers.get("Authorization") || "";
-      if (auth !== `Bearer ${env.RELAY_SECRET}`) {
-        return Response.json({ error: "unauthorized" }, { status: 401 });
-      }
+    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+    if (!(await env.LIMITER.limit({ key: ip })).success) {
+      return reply(429, "RelayRateLimited");
     }
-
-    let body;
+    const body = await readCapped(request);
+    if (body === null) return reply(413, "RelayBodyTooLarge");
+    let msg;
     try {
-      body = await request.json();
+      msg = JSON.parse(body);
     } catch {
-      return Response.json({ error: "invalid_json" }, { status: 400 });
+      return reply(400, "RelayBadJson");
     }
-
-    const { device_token, workspace_id, segment_id, project_name, task_name, elapsed_minutes } = body || {};
-    if (!device_token || !/^[a-fA-F0-9]{64,200}$/.test(device_token)) {
-      return Response.json({ error: "invalid_device_token" }, { status: 400 });
+    const problem = check(msg, env.BUNDLE_ID);
+    if (problem) return reply(400, problem);
+    if (!(await env.DEVICE_LIMITER.limit({ key: msg.token })).success) {
+      return reply(429, "RelayDeviceRateLimited");
     }
-
-    const jwt = await signAPNsJWT(env.APNS_KEY_P8, env.APNS_KEY_ID, env.APNS_TEAM_ID);
-    const apnsHost = env.APNS_ENVIRONMENT === "sandbox"
-      ? "https://api.sandbox.push.apple.com"
-      : "https://api.push.apple.com";
-
-    const apnsPayload = {
-      aps: {
-        alert: {
-          title: `Timer running for ${formatDuration(Number(elapsed_minutes) || 240)}`,
-          body: `${project_name || "Project"} · ${task_name || "Task"} is still running.`,
-        },
-        sound: "default",
-        category: "FORGOTTEN_TIMER",
-      },
-      workspace_id: workspace_id || "",
-      segment_id: segment_id || "",
-    };
-
-    const res = await fetch(`${apnsHost}/3/device/${device_token}`, {
-      method: "POST",
-      headers: {
-        authorization: `bearer ${jwt}`,
-        "apns-topic": env.APNS_BUNDLE_ID || "org.weisssolutions.tally",
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(apnsPayload),
-    });
-
-    if (!res.ok) {
-      const detail = await res.text();
-      return Response.json({ ok: false, apns_status: res.status, detail }, { status: 502 });
-    }
-    return Response.json({ ok: true });
+    return send(msg, env);
   },
 };
+
+async function readCapped(request) {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+}
+
+export function check(msg, bundleID) {
+  if (!msg || typeof msg !== "object") return "RelayBadJson";
+  if (typeof msg.token !== "string" || !/^[0-9a-f]{64,200}$/i.test(msg.token)) return "RelayBadToken";
+  const h = msg.headers;
+  if (!h || typeof h !== "object") return "RelayBadHeaders";
+  for (const [k, v] of Object.entries(h)) {
+    if (!HEADERS.includes(k) || typeof v !== "string") return "RelayBadHeaders";
+  }
+  if (h["apns-topic"] !== bundleID) return "RelayTopicNotAllowed";
+  if (h["apns-push-type"] !== "alert") return "RelayBadPushType";
+  if (!msg.payload || typeof msg.payload !== "object" || Array.isArray(msg.payload)) return "RelayBadPayload";
+  if (new TextEncoder().encode(JSON.stringify(msg.payload)).length > MAX_PAYLOAD) return "RelayPayloadTooLarge";
+  return null;
+}
+
+async function send(msg, env) {
+  let resp;
+  try {
+    resp = await fetch(`https://${HOST}/3/device/${msg.token}`, {
+      method: "POST",
+      headers: { ...msg.headers, authorization: `bearer ${await providerToken(env)}` },
+      body: JSON.stringify(msg.payload),
+    });
+  } catch (e) {
+    console.error({ upstream: String(e) });
+    return reply(502, "RelayUpstreamFailed");
+  }
+  const reason = resp.status === 200 ? "" : ((await resp.json().catch(() => ({}))).reason ?? "");
+  if (reason === "ExpiredProviderToken") cached = null;
+  if (resp.status !== 200) console.log({ status: resp.status, reason, topic: msg.headers["apns-topic"] });
+  return reply(resp.status, reason);
+}
+
+function reply(status, reason) {
+  return Response.json(reason ? { reason } : {}, { status });
+}
+
+let cached = null;
+
+async function providerToken(env) {
+  const iat = Math.floor(Date.now() / 1000 / JWT_WINDOW) * JWT_WINDOW;
+  if (cached?.iat !== iat) {
+    cached = { iat, jwt: await signJwt(await importKey(env.APNS_KEY), env.APNS_KEY_ID, env.TEAM_ID, iat) };
+  }
+  return cached.jwt;
+}
+
+export async function importKey(pem) {
+  const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+  return crypto.subtle.importKey("pkcs8", der, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+}
+
+export async function signJwt(key, keyId, teamId, iat) {
+  const input = `${b64url(JSON.stringify({ alg: "ES256", kid: keyId }))}.${b64url(JSON.stringify({ iss: teamId, iat }))}`;
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(input));
+  return `${input}.${b64url(sig)}`;
+}
+
+function b64url(data) {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}

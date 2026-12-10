@@ -39,6 +39,7 @@ type Config struct {
 	Store       *db.Store
 	EmailSender EmailSender
 	LandingFS   fs.FS
+	SendsPush   bool
 	Clock       func() time.Time
 }
 
@@ -50,6 +51,7 @@ type Server struct {
 	hub         *tallysync.Hub
 	emailSender EmailSender
 	landingFS   fs.FS
+	sendsPush   bool
 	clock       func() time.Time
 	mux         *http.ServeMux
 	codeLimit   visitorLimit
@@ -73,6 +75,7 @@ func NewServer(cfg Config) *Server {
 		hub:         tallysync.NewHub(),
 		emailSender: cfg.EmailSender,
 		landingFS:   cfg.LandingFS,
+		sendsPush:   cfg.SendsPush,
 		clock:       cfg.Clock,
 		mux:         http.NewServeMux(),
 	}

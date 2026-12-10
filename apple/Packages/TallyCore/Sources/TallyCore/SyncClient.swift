@@ -282,18 +282,20 @@ public struct TallyAPIClient: Sendable {
         try await send("POST", "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/return", body: ["member_id": memberID, "note": note])
     }
 
-    public func registerPushDevice(deviceToken: String, forgottenTimerMinutes: Int) async throws {
+    /// Returns whether the server will send the reminders.
+    public func registerPushDevice(deviceToken: String, forgottenTimerMinutes: Int) async throws -> Bool {
         struct Req: Encodable {
             let device_token: String
             let platform: String
             let forgotten_timer_minutes: Int
         }
         struct Ack: Decodable { let registered: Bool }
-        let _: Ack = try await request(method: "POST", path: "/api/v1/devices/push", body: Req(
+        let ack: Ack = try await request(method: "POST", path: "/api/v1/devices/push", body: Req(
             device_token: deviceToken,
             platform: "ios",
             forgotten_timer_minutes: forgottenTimerMinutes
         ))
+        return ack.registered
     }
 
     public struct ImportWorkspaceResponse: Decodable, Sendable {

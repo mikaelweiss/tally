@@ -157,6 +157,11 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	dayAgo := s.clock().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	if _, err := s.store.DB.ExecContext(r.Context(), `DELETE FROM auth_otps WHERE created_at < ?`, dayAgo); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not create a sign-in code.")
+		return
+	}
 	if !s.codeLimit.allow(visitor(r), s.clock()) {
 		writeError(w, http.StatusTooManyRequests, "too_many_codes", "Too many codes were requested. Try again in an hour.")
 		return
@@ -646,5 +651,6 @@ func (s *Server) handleRegisterPushDevice(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "server_error", "Could not save notification preferences.")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"registered": true})
+	// An iPhone schedules its own reminders when the server sends none.
+	writeJSON(w, http.StatusOK, map[string]any{"registered": s.sendsPush})
 }

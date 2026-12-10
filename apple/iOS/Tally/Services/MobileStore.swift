@@ -80,6 +80,7 @@ final class MobileStore {
     static let defaults = UserDefaults(suiteName: appGroupID) ?? .standard
 
     private var pushToken: String?
+    private var serverSendsReminders = false
     private var clock: Timer?
 
     var needsConnection: Bool { workspaces.isEmpty }
@@ -319,6 +320,13 @@ final class MobileStore {
         }
     }
 
+    /// The relay only reaches TestFlight and App Store copies. Debug builds schedule their own reminders.
+    static func registerForPush() {
+        #if !DEBUG
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
+    }
+
     func registerPushToken(_ tokenData: Data) {
         pushToken = tokenData.map { String(format: "%02x", $0) }.joined()
         updateReminders()
@@ -328,14 +336,17 @@ final class MobileStore {
         scheduleLocalReminder()
         guard let pushToken, let client = apiClientForCurrentWorkspace() else { return }
         let minutes = remindsAboutLongTimers ? reminderMinutes : -1
-        Task { try? await client.registerPushDevice(deviceToken: pushToken, forgottenTimerMinutes: minutes) }
+        Task {
+            serverSendsReminders = (try? await client.registerPushDevice(deviceToken: pushToken, forgottenTimerMinutes: minutes)) ?? false
+            scheduleLocalReminder()
+        }
     }
 
     /// Reminds someone about the timer this iPhone knows about. When the server can send push notifications, it does this instead.
     private func scheduleLocalReminder() {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["long-timer"])
-        guard remindsAboutLongTimers, pushToken == nil, let timer = activeTimer,
+        guard remindsAboutLongTimers, !serverSendsReminders, let timer = activeTimer,
               let started = timer.runningSegment.flatMap({ DateFormatting.parseISO($0.startedAt) }) else { return }
         let wait = started.addingTimeInterval(Double(reminderMinutes) * 60).timeIntervalSinceNow
         guard wait > 0 else { return }
@@ -352,7 +363,7 @@ final class MobileStore {
     func turnOnReminders() async -> Bool {
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
         remindsAboutLongTimers = granted
-        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        if granted { Self.registerForPush() }
         return granted
     }
 
@@ -387,7 +398,7 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         )
         center.setNotificationCategories([category])
         if MobileStore.shared.remindsAboutLongTimers {
-            application.registerForRemoteNotifications()
+            MobileStore.registerForPush()
         }
         return true
     }

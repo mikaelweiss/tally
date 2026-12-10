@@ -1,10 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tally-push-relay",
+  "name": "tally-push",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
   "vars": {
-    "APNS_BUNDLE_ID": "org.weisssolutions.tally",
-    "APNS_ENVIRONMENT": "production"
-  }
+    "TEAM_ID": "976SMHMA6R",
+    "BUNDLE_ID": "org.weisssolutions.tally"
+  },
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "4811", "simple": { "limit": 600, "period": 60 } },
+    { "name": "DEVICE_LIMITER", "namespace_id": "4812", "simple": { "limit": 20, "period": 60 } }
+  ]
 }

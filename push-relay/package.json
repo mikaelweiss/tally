@@ -1,8 +1,9 @@
 {
-  "name": "tally-push-relay",
+  "name": "tally-push",
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test src/*.test.js",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
   }

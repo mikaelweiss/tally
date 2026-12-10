@@ -26,7 +26,7 @@ func main() {
 	dbPath := flag.String("db", "./tally.sqlite", "path to SQLite database file")
 	tlsCert := flag.String("tls-cert", "", "optional path to TLS certificate PEM")
 	tlsKey := flag.String("tls-key", "", "optional path to TLS private key PEM")
-	pushRelayURL := flag.String("push-relay-url", os.Getenv("PUSH_RELAY_URL"), "stateless APNs push relay URL")
+	pushRelayURL := flag.String("push-relay-url", watchdog.DefaultRelayURL, "relay for long-timer reminders, or empty to turn them off")
 	flag.Parse()
 
 	store, err := db.Open(*dbPath)
@@ -53,13 +53,14 @@ func main() {
 		Store:       store,
 		EmailSender: emailSender,
 		LandingFS:   landingFS,
+		SendsPush:   *pushRelayURL != "",
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	if *pushRelayURL != "" {
-		wd := watchdog.New(store.DB, watchdog.NewRelayPushSender(*pushRelayURL, os.Getenv("PUSH_RELAY_SECRET")), nil)
+		wd := watchdog.New(store.DB, watchdog.NewRelay(*pushRelayURL), time.Now)
 		go wd.Run(ctx, time.Minute)
 	}
 
