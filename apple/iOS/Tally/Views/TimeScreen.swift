@@ -22,6 +22,9 @@ struct TimeScreen: View {
     @State private var explainedLock: TimeLock?
     @State private var deleting: TimeEntryDetail?
     @State private var noInvite: InviteLink?
+    @State private var isSubmitting = false
+    @State private var submitError: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String {
         Calendar.current.isDateInToday(store.selectedDate)
@@ -45,7 +48,7 @@ struct TimeScreen: View {
                         .listRowBackground(Color.clear)
                     if let timer = store.activeTimer {
                         Section {
-                            RunningTimer(timer: timer)
+                            RunningTimer(timer: timer) { toggle(timer) }
                                 .contentShape(Rectangle())
                                 .onTapGesture { sheet = .edit(timer) }
                         }
@@ -75,6 +78,9 @@ struct TimeScreen: View {
                             .padding(.top, 6)
                         }
                     }
+                    if store.currentWorkspace?.approvalsEnabled == true, store.weekTotalMinutes > 0 {
+                        approval
+                    }
                 }
                 .listRowBackground(Color.tallySurface)
             }
@@ -98,12 +104,66 @@ struct TimeScreen: View {
             }
             .sheet(isPresented: $isConnecting) { ConnectView(invite: $noInvite) }
             .confirmDelete($deleting) { store.deleteEntry($0.id) }
+            .alert("Couldn’t Submit", isPresented: Binding { submitError != nil } set: { if !$0 { submitError = nil } }) {
+                Button("OK") {}
+            } message: {
+                Text(submitError ?? "")
+            }
             .alert(explainedLock?.title ?? "", isPresented: Binding { explainedLock != nil } set: { if !$0 { explainedLock = nil } }, presenting: explainedLock) { _ in
                 Button("OK") {}
             } message: { lock in
                 Text(lock.explanation(isAdmin: store.currentWorkspace?.currentRole == .admin))
             }
         }
+    }
+
+    @ViewBuilder
+    private var approval: some View {
+        let week = store.timesheet(for: store.selectedDate)
+        switch week?.status ?? .open {
+        case .open:
+            Section {
+                if let note = week?.returnNote, !note.isEmpty {
+                    LabeledContent("Returned", value: note)
+                }
+                Button(action: submit) {
+                    HStack {
+                        Text("Submit Week").fontWeight(.semibold)
+                        Spacer()
+                        if isSubmitting { ProgressView() }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(canSubmit ? Color.tallyText : .tallyTertiary)
+                .disabled(!canSubmit)
+            } footer: {
+                Text(store.activeTimer != nil ? "Stop your timer to submit the week."
+                    : store.isOffline ? "Connect to the internet to submit the week."
+                    : "An admin reviews it. You can make changes until it’s approved.")
+            }
+        case .submitted:
+            Section { Text("You submitted this week. You can change it until it’s approved.").foregroundStyle(Color.tallySecondary) }
+        case .approved:
+            Section { Label("This week was approved.", systemImage: "checkmark.circle.fill").foregroundStyle(Color.tallySecondary, Color.tallySuccess) }
+        }
+    }
+
+    private var canSubmit: Bool { !isSubmitting && !store.isOffline && store.activeTimer == nil }
+
+    private func submit() {
+        isSubmitting = true
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await store.submitWeek()
+            } catch {
+                submitError = error.localizedDescription
+            }
+        }
+    }
+
+    private func toggle(_ detail: TimeEntryDetail) {
+        withAnimation(reduceMotion ? nil : .default) { store.toggleTimer(for: detail) }
     }
 
     @ViewBuilder
@@ -115,7 +175,7 @@ struct TimeScreen: View {
             .buttonStyle(.plain)
         } else {
             rowContent(detail) {
-                TimerButton(isRunning: false, size: 40) { store.toggleTimer(for: detail) }
+                TimerButton(isRunning: false, size: 40) { toggle(detail) }
             }
             .onTapGesture { sheet = .edit(detail) }
             .swipeActions {
@@ -167,6 +227,7 @@ private struct RunningTimer: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
     let timer: TimeEntryDetail
+    let onStop: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -181,7 +242,7 @@ private struct RunningTimer: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 Spacer()
-                TimerButton(isRunning: true, size: 60) { store.toggleTimer(for: timer) }
+                TimerButton(isRunning: true, size: 60, action: onStop)
             }
         }
         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
