@@ -367,8 +367,7 @@ struct ChoiceRow<Label: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                label
-                Spacer(minLength: 0)
+                label.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: isSelected ? "circle.inset.filled" : "circle")
                     .font(.system(size: 16))
                     .foregroundStyle(isSelected ? Color.tallyButton : .tallyTertiary)

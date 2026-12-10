@@ -56,6 +56,7 @@ final class SetupModel {
     var cloudAddress = TallyCloud.url.absoluteString
     #endif
 
+    private var hasChosenHost = false
     private var destination = Destination.thisMac
     private var installTask: Task<Void, Never>?
 
@@ -125,6 +126,16 @@ final class SetupModel {
         }
     }
 
+    func chooseHost(_ id: DiscoveredHost.ID?) {
+        selectedHost = id
+        hasChosenHost = true
+    }
+
+    /// Starts on the first computer found, until someone picks one.
+    func suggestHost() {
+        if !hasChosenHost { selectedHost = discovery.hosts.first?.id }
+    }
+
     func sendCode() {
         guard let server = cloudServer else { return }
         run {
@@ -160,7 +171,7 @@ final class SetupModel {
     }
 
     func install() {
-        let config = SSHDeployConfig(host: host, username: userName, keyPath: keyPath.isEmpty ? nil : keyPath, port: 22, serverPort: 8080)
+        let config = SSHDeployConfig(host: host, name: hostName, username: userName, keyPath: keyPath.isEmpty ? nil : keyPath, port: 22, serverPort: 8080)
         installStep = .connect
         rejectedHost = nil
         go(.installing)

@@ -3,6 +3,8 @@ import TallyCore
 
 struct SSHDeployConfig: Sendable {
     let host: String
+    /// What people call this computer.
+    let name: String
     let username: String
     let keyPath: String?
     let port: Int
@@ -28,11 +30,11 @@ enum SSHDeployer {
         do {
             unameOut = try await runSSH(config: config, command: "uname -s && uname -m")
         } catch {
-            throw SSHSignInError(host: config.host)
+            throw SSHSignInError(host: config.name)
         }
         let lines = unameOut.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         guard lines.count >= 2 else {
-            throw TallyUserError("Tally can’t be installed on \(config.host). Choose a Mac or a Linux computer.")
+            throw TallyUserError("Tally can’t be installed on \(config.name). Choose a Mac or a Linux computer.")
         }
         let goos = lines[0].contains("darwin") ? "darwin" : "linux"
         let goarch = (lines[1].contains("arm64") || lines[1].contains("aarch64")) ? "arm64" : "amd64"
@@ -42,13 +44,14 @@ enum SSHDeployer {
             withExtension: nil,
             subdirectory: "Binaries"
         ) else {
-            throw TallyUserError("This copy of Tally can’t be installed on \(config.host). Update Tally and try again.")
+            throw TallyUserError("This copy of Tally can’t be installed on \(config.name). Update Tally and try again.")
         }
 
         progress(.copy)
         _ = try await runSSH(config: config, command: "mkdir -p ~/.local/bin ~/.local/share/tally")
-        try await runSCP(config: config, localPath: binaryURL.path, remotePath: "~/.local/bin/tally-server")
-        _ = try await runSSH(config: config, command: "chmod +x ~/.local/bin/tally-server")
+        // Linux won't write over a program that's running, so the new one is moved into place.
+        try await runSCP(config: config, localPath: binaryURL.path, remotePath: "~/.local/bin/tally-server.new")
+        _ = try await runSSH(config: config, command: "chmod +x ~/.local/bin/tally-server.new && mv -f ~/.local/bin/tally-server.new ~/.local/bin/tally-server")
 
         progress(.start)
         if goos == "linux" {
@@ -72,7 +75,8 @@ enum SSHDeployer {
             EOF
             systemctl --user daemon-reload && \
             systemctl --user enable --now tally.service && \
-            systemctl --user restart tally.service
+            systemctl --user restart tally.service && \
+            (loginctl enable-linger 2>/dev/null || true)
             """
             _ = try await runSSH(config: config, command: cmd)
         } else {
@@ -117,7 +121,7 @@ enum SSHDeployer {
             }
             try await Task.sleep(for: .milliseconds(500))
         }
-        throw TallyUserError("Tally was installed, but this Mac can’t reach it. Check that \(config.host) allows connections on port \(config.serverPort).")
+        throw TallyUserError("Tally was installed, but this Mac can’t reach it. Check that \(config.name) allows connections on port \(config.serverPort).")
     }
 
     private static func sshBaseArgs(config: SSHDeployConfig) -> [String] {
@@ -151,7 +155,7 @@ enum SSHDeployer {
             _ = errPipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else {
-                throw TallyUserError("Tally couldn’t finish setting up \(config.host). Please try again.")
+                throw TallyUserError("Tally couldn’t finish setting up \(config.name). Please try again.")
             }
             return String(decoding: outData, as: UTF8.self)
         }.value
@@ -176,7 +180,7 @@ enum SSHDeployer {
             try proc.run()
             proc.waitUntilExit()
             guard proc.terminationStatus == 0 else {
-                throw TallyUserError("Tally couldn’t copy itself to \(config.host). Check that it has free space and try again.")
+                throw TallyUserError("Tally couldn’t copy itself to \(config.name). Check that it has free space and try again.")
             }
         }.value
     }

@@ -219,11 +219,14 @@ private struct MemberDetail: View {
                     SavingField(title: "Name", value: member.displayName) { text in
                         if !text.isEmpty { save { $0.displayName = text } }
                     }
-                    Picker("Role", selection: Binding { member.role } set: { role in save { $0.role = role } }) {
-                        Text("Admin").tag(MemberRole.admin)
-                        Text("Member").tag(MemberRole.member)
+                    if isYou {
+                        LabeledContent("Role", value: member.role == .admin ? String(localized: "Admin") : String(localized: "Member"))
+                    } else {
+                        Picker("Role", selection: Binding { member.role } set: { role in save { $0.role = role } }) {
+                            Text("Admin").tag(MemberRole.admin)
+                            Text("Member").tag(MemberRole.member)
+                        }
                     }
-                    .disabled(isYou)
                     SavingMoneyField(title: "Billable rate", cents: member.defaultBillableRateCents, currency: store.currency) { cents in save { $0.defaultBillableRateCents = cents } }
                 }
                 FormSection("Cost", note: "What you pay for an hour of their time. Reports use it to work out your profit.") {

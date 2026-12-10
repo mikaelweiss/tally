@@ -19,6 +19,7 @@ struct SetupView: View {
         .background(Color.tallyBackground)
         .foregroundStyle(Color.tallyText)
         .onChange(of: model.step, initial: true) { focused = true }
+        .onChange(of: model.discovery.hosts) { model.suggestHost() }
     }
 
     @ViewBuilder
@@ -168,10 +169,12 @@ struct SetupView: View {
     }
 
     private func hostRow(_ name: String, detail: String, id: DiscoveredHost.ID?) -> some View {
-        ChoiceRow(isSelected: model.selectedHost == id) { model.selectedHost = id } label: {
-            Text(name)
-            Spacer()
-            Text(detail).foregroundStyle(Color.tallySecondary)
+        ChoiceRow(isSelected: model.selectedHost == id) { model.chooseHost(id) } label: {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(detail).foregroundStyle(Color.tallySecondary)
+            }
         }
     }
 
@@ -256,6 +259,7 @@ struct SetupView: View {
             Form { fields() }
                 .tallyForm()
                 .fixedSize(horizontal: false, vertical: !isLong)
+                .fadeBottom(isLong ? 28 : 0)
                 .padding(.horizontal, 36)
             VStack(alignment: .leading, spacing: 10) {
                 if let error = model.errorMessage {
