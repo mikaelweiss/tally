@@ -13,9 +13,19 @@ permissions:
 
 jobs:
   build-and-release:
-    runs-on: [self-hosted, macOS, ARM64]
+    # Pull requests from strangers could reach a self-hosted runner on a public repo.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Choose Xcode and set versions
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          brew install --quiet xcodegen
+          echo "VERSION=${GITHUB_REF_NAME#macos-v}" >> "$GITHUB_ENV"
+          echo "BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - uses: actions/setup-go@v5
         with:
@@ -23,7 +33,6 @@ jobs:
 
       - name: Cross-compile static tally-server binaries
         run: |
-          VERSION="${GITHUB_REF_NAME#macos-v}"
           TALLY_VERSION="$VERSION" OUT_DIR="$PWD/apple/macOS/Tally/Resources/Binaries" ./scripts/build-server.sh
 
       - name: Generate Xcode project
@@ -48,6 +57,12 @@ jobs:
           security list-keychains -d user > "$RUNNER_TEMP/keychains-before.txt"
           security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
 
+      # Notarization checks every Mac program in the app, including the bundled server.
+      - name: Sign the bundled Mac servers
+        run: |
+          codesign --force --options runtime --timestamp --sign "Developer ID Application" \
+            apple/macOS/Tally/Resources/Binaries/tally-server-darwin-*
+
       - name: Build and archive
         run: |
           xcodebuild clean archive \
@@ -57,7 +72,9 @@ jobs:
             -archivePath "$RUNNER_TEMP/Tally.xcarchive" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="Developer ID Application" \
-            DEVELOPMENT_TEAM=976SMHMA6R
+            DEVELOPMENT_TEAM=976SMHMA6R \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD"
 
       - name: Export archive
         run: |
@@ -83,11 +100,18 @@ jobs:
           API_KEY_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           echo -n "$API_KEY_BASE64" | base64 --decode -o "$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8"
-          xcrun notarytool submit "$RUNNER_TEMP/Tally.dmg" \
-            --key "$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8" \
-            --key-id "$API_KEY_ID" \
-            --issuer "$API_KEY_ISSUER" \
-            --wait
+          notary() {
+            xcrun notarytool "$@" \
+              --key "$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8" \
+              --key-id "$API_KEY_ID" \
+              --issuer "$API_KEY_ISSUER"
+          }
+          RESULT=$(notary submit "$RUNNER_TEMP/Tally.dmg" --wait --output-format json)
+          echo "$RESULT"
+          if [ "$(jq -r .status <<< "$RESULT")" != "Accepted" ]; then
+            notary log "$(jq -r .id <<< "$RESULT")"
+            exit 1
+          fi
           xcrun stapler staple "$RUNNER_TEMP/Tally.dmg"
 
       - name: Sign update with Sparkle EdDSA and publish release
@@ -100,8 +124,6 @@ jobs:
           tar xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
           SIGNATURE=$(echo -n "$SPARKLE_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" "$RUNNER_TEMP/Tally.dmg" --ed-key-file -)
           TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#macos-v}"
-          BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$RUNNER_TEMP/export/$APP_NAME.app/Contents/Info.plist")
           DMG_SIZE=$(stat -f%z "$RUNNER_TEMP/Tally.dmg")
           gh release create "$TAG" "$RUNNER_TEMP/Tally.dmg#Tally.dmg" \
             --repo "${GITHUB_REPOSITORY}" \
@@ -115,7 +137,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add appcast.xml
-          git commit -m "Update appcast for ${TAG}"
+          git commit -m "chore(macos): update appcast for v${VERSION}"
           git push origin main
 
       - name: Clean up signing material

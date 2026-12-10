@@ -76,6 +76,8 @@
 	</array>
 	<key>SUFeedURL</key>
 	<string>https://raw.githubusercontent.com/mikaelweiss/tally/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>09A14SWOhzWs/z4351Up1QHm/Eb8uNWbLDslHmEj4PQ=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 </dict>
