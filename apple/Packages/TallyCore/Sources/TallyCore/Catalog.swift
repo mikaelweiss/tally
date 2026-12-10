@@ -67,6 +67,17 @@ public struct WorkspaceCatalog: Sendable {
         )
     }
 
+    /// Gives a workspace tasks to choose from, and its first project if there's a client for it.
+    public func addStarterWork(client: String, project: String, hourlyRateCents: Int64) async throws {
+        for name in ["Consulting", "Design", "Development"] {
+            try await save(TaskItem(workspaceID: workspace.id, name: name))
+        }
+        guard !client.isEmpty else { return }
+        let first = Client(workspaceID: workspace.id, name: client, currency: workspace.defaultCurrency)
+        try await save(first)
+        try await save(Project(workspaceID: workspace.id, clientID: first.id, name: project.isEmpty ? "General" : project, hourlyRateCents: hourlyRateCents))
+    }
+
     public func setTask(_ taskID: String, on projectID: String, billable: Bool, hourlyRateCents: Int64?) async throws {
         struct Body: Encodable {
             let billable: Bool

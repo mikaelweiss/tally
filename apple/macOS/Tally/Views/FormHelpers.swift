@@ -385,26 +385,6 @@ struct ChoiceRow<Label: View>: View {
     }
 }
 
-enum Currencies {
-    static let common = ["USD", "EUR", "GBP", "CAD", "AUD", "NZD", "CHF", "SEK", "NOK", "DKK", "JPY", "INR", "MXN", "BRL", "ZAR"]
-
-    static func name(_ code: String) -> String {
-        Locale.current.localizedString(forCurrencyCode: code) ?? code
-    }
-}
-
-struct CurrencyPicker: View {
-    @Binding var selection: String
-
-    var body: some View {
-        Picker("Currency", selection: $selection) {
-            ForEach(Currencies.common.contains(selection) ? Currencies.common : [selection] + Currencies.common, id: \.self) {
-                Text(Currencies.name($0)).tag($0)
-            }
-        }
-    }
-}
-
 extension DateFormatting {
     /// `Dec 9` from `2026-12-09`.
     static func short(_ ymd: String) -> String {

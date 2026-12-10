@@ -6,7 +6,7 @@ import UIKit
 import VisionKit
 
 struct ConnectView: View {
-    private enum Step: Hashable { case email, code, scan, join }
+    private enum Step: Hashable { case email, code, aboutYou, firstProject, scan, join }
 
     @Environment(MobileStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -16,6 +16,11 @@ struct ConnectView: View {
     @State private var email = ""
     @State private var code = ""
     @State private var name = ""
+    @State private var token = ""
+    @State private var businessName = ""
+    @State private var clientName = ""
+    @State private var projectName = ""
+    @State private var hourlyRateCents: Int64?
     @State private var isWorking = false
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
@@ -39,6 +44,8 @@ struct ConnectView: View {
                         switch step {
                         case .email: emailPage
                         case .code: codePage
+                        case .aboutYou: aboutYouPage
+                        case .firstProject: firstProjectPage
                         case .scan: scanPage
                         case .join: joinPage
                         }
@@ -66,7 +73,7 @@ struct ConnectView: View {
             Text("Track your hours from anywhere.").foregroundStyle(Color.tallySecondary)
             Spacer()
             Spacer()
-            WideButton("Sign In to Tally Cloud") { path = [.email] }
+            WideButton("Sign In or Create Account") { path = [.email] }
             WideButton("Scan Code from Your Mac", isPrimary: false) { path = [.scan] }
         }
         .padding(.horizontal, 24)
@@ -81,7 +88,7 @@ struct ConnectView: View {
     }
 
     private var emailPage: some View {
-        page("Sign in", "We’ll email you a code. There’s no password to remember.") {
+        page("What’s your email?", "We’ll email you a code to sign in. If you’re new, we’ll create your account.") {
             #if DEBUG
             TextField("Server", text: $cloudAddress)
                 .keyboardType(.URL)
@@ -117,6 +124,34 @@ struct ConnectView: View {
         }
     }
 
+    private var aboutYouPage: some View {
+        page("About you", "Your business name appears on your invoices.") {
+            TextField("Your name", text: $name)
+                .textContentType(.name)
+                .focused($isFocused)
+            TextField("Business name", text: $businessName)
+                .textContentType(.organizationName)
+        } action: {
+            WideButton("Continue") { path.append(.firstProject) }.disabled(isBlank(name) || isBlank(businessName))
+        }
+    }
+
+    private var firstProjectPage: some View {
+        page("What are you working on?", "Add your first project, or skip this and do it later.") {
+            TextField("Client", text: $clientName)
+                .focused($isFocused)
+            TextField("Project", text: $projectName)
+            MoneyField(title: "Hourly rate", currency: MobileStore.localCurrency, cents: $hourlyRateCents)
+        } action: {
+            VStack(spacing: 10) {
+                WideButton("Start Tracking") { createWorkspace(skippingProject: false) }
+                    .disabled(isWorking || isBlank(clientName) || isBlank(projectName))
+                WideButton("Skip", isPrimary: false) { createWorkspace(skippingProject: true) }.disabled(isWorking)
+            }
+        }
+        .navigationBarBackButtonHidden(isWorking)
+    }
+
     private var scanPage: some View {
         VStack(alignment: .leading, spacing: 20) {
             heading("Scan the code", "On your Mac, open Tally, choose Team, then Invite.")
@@ -145,7 +180,7 @@ struct ConnectView: View {
                 .textContentType(.name)
                 .focused($isFocused)
         } action: {
-            WideButton("Join", action: join).disabled(isWorking || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            WideButton("Join", action: join).disabled(isWorking || isBlank(name))
         }
     }
 
@@ -194,7 +229,9 @@ struct ConnectView: View {
             let session = try await TallyAPIClient(baseURL: cloud).verifyOTP(email: email, code: code, displayName: email.components(separatedBy: "@").first ?? email)
             let found = try await TallyAPIClient(baseURL: cloud, token: session.token).listWorkspaces()
             guard !found.isEmpty else {
-                throw TallyUserError("This email doesn’t have a workspace yet. Set up Tally on your Mac first, then sign in here.")
+                token = session.token
+                path = [.aboutYou]
+                return
             }
             for workspace in found {
                 try await store.connectWorkspace(
@@ -205,6 +242,20 @@ struct ConnectView: View {
             dismiss()
         }
     }
+
+    private func createWorkspace(skippingProject: Bool) {
+        run {
+            try await store.createWorkspace(
+                businessName.trimmingCharacters(in: .whitespaces), ownerName: name.trimmingCharacters(in: .whitespaces),
+                client: skippingProject ? "" : clientName.trimmingCharacters(in: .whitespaces),
+                project: projectName.trimmingCharacters(in: .whitespaces), hourlyRateCents: hourlyRateCents ?? 0,
+                server: cloud, token: token
+            )
+            dismiss()
+        }
+    }
+
+    private func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func join() {
         guard let link = invite else { return }

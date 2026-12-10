@@ -2,64 +2,6 @@ import SwiftUI
 import TallyCore
 import TallyUI
 
-struct ProjectsScreen: View {
-    @Environment(MobileStore.self) private var store
-    let onStart: () -> Void
-
-    var body: some View {
-        let minutes = store.monthMinutesByProject
-        let isClosed = store.isWeekClosed(store.now)
-        NavigationStack {
-            Group {
-                if store.projects.isEmpty {
-                    EmptyMessage("No projects yet", message: "Add one in Tally on a Mac, or ask an admin to add you to one.")
-                } else {
-                    List {
-                        Group {
-                            ForEach(store.clients) { client in
-                                let projects = store.projects.filter { $0.clientID == client.id }
-                                if !projects.isEmpty {
-                                    Section(client.name) {
-                                        ForEach(projects) { project in
-                                            HStack {
-                                                Text(project.name)
-                                                Spacer()
-                                                Text(TimeMath.formatHM(minutes: minutes[project.id] ?? 0))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(Color.tallySecondary)
-                                                    .accessibilityLabel("\(TimeMath.formatHM(minutes: minutes[project.id] ?? 0)) this month")
-                                                if let timer = store.activeTimer, timer.entry.projectID == project.id {
-                                                    TimerButton(isRunning: true, size: 32) { store.toggleTimer(for: timer) }
-                                                } else {
-                                                    TimerButton(isRunning: false, size: 32) { start(project) }
-                                                        .disabled(isClosed)
-                                                        .opacity(isClosed ? 0.4 : 1)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .listRowBackground(Color.tallySurface)
-                    }
-                    .scrollContentBackground(.hidden)
-                }
-            }
-            .background(Color.tallyGrouped)
-            .refreshable { await store.syncNow() }
-            .navigationTitle("Projects")
-        }
-    }
-
-    private func start(_ project: Project) {
-        guard let task = store.mostRecentEntry?.entry.taskID ?? store.tasks.first?.id else { return }
-        store.selectDate(Date())
-        try? store.createEntry(projectID: project.id, taskID: task, notes: "", date: Date())
-        onStart()
-    }
-}
-
 struct SettingsScreen: View {
     @Environment(MobileStore.self) private var store
     @Environment(\.openURL) private var openURL

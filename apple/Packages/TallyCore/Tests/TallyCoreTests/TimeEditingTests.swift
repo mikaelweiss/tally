@@ -221,3 +221,14 @@ func percentagesRefuseAnythingElse(text: String) {
     #expect(left == 0)
     #expect(try s.repo.listProjects(workspaceID: other.id).count == 1)
 }
+
+@Test(arguments: [
+    ("$1,250.50", "en_US", 125_050), ("1.250,50 €", "de_DE", 125_050), ("12,50", "fr_FR", 1250), ("150", "de_DE", 15000),
+] as [(String, String, Int64)])
+func readsAmountsTheWayEachCountryWritesThem(text: String, locale: String, cents: Int64) {
+    #expect(Money.cents(text, locale: Locale(identifier: locale)) == cents)
+}
+
+@Test func refusesAmountsTooLargeToStore() {
+    #expect(Money.cents("99999999999999999999") == nil)
+}

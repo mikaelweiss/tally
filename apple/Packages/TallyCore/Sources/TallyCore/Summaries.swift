@@ -79,9 +79,10 @@ public enum Percent {
 
 public enum Money {
     /// Reads what people type for an amount, such as `$1,250.50`.
-    public static func cents(_ text: String) -> Int64? {
-        let digits = text.filter { $0.isNumber || $0 == "." }
-        guard !digits.isEmpty, let value = Double(digits) else { return nil }
+    public static func cents(_ text: String, locale: Locale = .current) -> Int64? {
+        let separator = locale.decimalSeparator ?? "."
+        let digits = text.filter { $0.isNumber || String($0) == separator }.replacingOccurrences(of: separator, with: ".")
+        guard let value = Double(digits), value < 1_000_000_000 else { return nil }
         return Int64((value * 100).rounded())
     }
 }

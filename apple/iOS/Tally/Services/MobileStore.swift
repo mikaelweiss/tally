@@ -289,6 +289,39 @@ final class MobileStore {
         await syncNow()
     }
 
+    /// Makes a workspace on a server and opens it once its first project is ready.
+    func createWorkspace(_ business: String, ownerName: String, client: String, project: String, hourlyRateCents: Int64, server: URL, token: String) async throws {
+        let api = TallyAPIClient(baseURL: server, token: token)
+        let currency = Self.localCurrency
+        let created = try await api.createWorkspace(name: business, ownerName: ownerName, defaultCurrency: currency)
+        MobileKeychain.saveToken(token, forWorkspace: created.id)
+        let ws = Workspace(
+            id: created.id, name: business, connectionMode: TallyCloud.mode(for: server), serverURL: server.absoluteString,
+            currentMemberID: created.memberID, currentRole: created.role, defaultCurrency: currency
+        )
+        try await database.queue.write { try ws.save($0) }
+        do {
+            try await WorkspaceCatalog(repo: repo, workspace: ws, api: api).addStarterWork(client: client, project: project, hourlyRateCents: hourlyRateCents)
+        } catch {
+            // The workspace exists by now, so trying again would make a second one.
+            syncNotice = String(localized: "Your workspace is ready, but some of it wasn’t added. Check Projects, and add what’s missing.")
+        }
+        reloadAll()
+        selectWorkspace(ws)
+    }
+
+    static var localCurrency: String { Locale.current.currency?.identifier ?? "USD" }
+
+    var currency: String { currentWorkspace?.defaultCurrency ?? "USD" }
+    var isAdmin: Bool { currentWorkspace?.currentRole == .admin }
+
+    /// Changes clients, projects, or tasks for everyone in the workspace.
+    func change(_ operation: (WorkspaceCatalog) async throws -> Void) async throws {
+        guard let ws = currentWorkspace else { return }
+        defer { reloadAll() }
+        try await operation(WorkspaceCatalog(repo: repo, workspace: ws, api: apiClientForCurrentWorkspace()))
+    }
+
     /// Removes a deleted account's workspaces and sign-ins from this iPhone.
     func forget(_ account: Account) {
         let ids = account.workspaces.map(\.id)

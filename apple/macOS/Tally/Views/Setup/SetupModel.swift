@@ -223,14 +223,14 @@ final class SetupModel {
                     id: created.id, name: business, mode: .cloud, serverURL: server.absoluteString,
                     memberID: created.memberID, role: created.role, token: token
                 )
-                try await self.addStarterWork(client: client, project: project, rate: rate)
+                try await self.store.change { try await $0.addStarterWork(client: client, project: project, hourlyRateCents: rate) }
             case .server(let server):
                 let account = try await TallyAPIClient(baseURL: server).bootstrap(displayName: name, workspaceName: business)
                 try await self.store.connectRemoteWorkspace(
                     id: account.workspaceID, name: business, mode: .selfHosted, serverURL: server.absoluteString,
                     memberID: account.memberID, role: account.role, token: account.token
                 )
-                try await self.addStarterWork(client: client, project: project, rate: rate)
+                try await self.store.change { try await $0.addStarterWork(client: client, project: project, hourlyRateCents: rate) }
             }
             self.onFinish()
         }
@@ -250,20 +250,6 @@ final class SetupModel {
                 memberID: joined.memberID, role: joined.role, token: joined.token
             )
             self.onFinish()
-        }
-    }
-
-    private func addStarterWork(client: String, project: String, rate: Int64) async throws {
-        guard let workspace = store.currentWorkspace else { return }
-        try await store.change { catalog in
-            for name in ["Consulting", "Design", "Development"] {
-                try await catalog.save(TaskItem(workspaceID: workspace.id, name: name))
-            }
-            if !client.isEmpty {
-                let first = Client(workspaceID: workspace.id, name: client)
-                try await catalog.save(first)
-                try await catalog.save(Project(workspaceID: workspace.id, clientID: first.id, name: project.isEmpty ? "General" : project, hourlyRateCents: rate))
-            }
         }
     }
 

@@ -34,7 +34,9 @@ struct NewEntryScreen: View {
     @State private var duration = ""
     @State private var question: TimerQuestion?
     @State private var errorMessage: String?
+    @State private var adding: CatalogForm?
 
+    private var isMissingWork: Bool { store.projects.isEmpty || store.tasks.isEmpty }
     private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
     private var canTrack: Bool { !projectID.isEmpty && !taskID.isEmpty }
 
@@ -42,8 +44,16 @@ struct NewEntryScreen: View {
         NavigationStack {
             Form {
                 Group {
-                    if store.projects.isEmpty || store.tasks.isEmpty {
-                        Text("There are no projects yet. Add one in Tally on a Mac, or ask an admin to add you to one.")
+                    if isMissingWork {
+                        if !store.isAdmin {
+                            Text("There are no projects yet. Ask an admin to add you to one.")
+                        } else if store.projects.isEmpty {
+                            Text("Add a project to track time to.")
+                            Button("New Project…") { adding = .newProject(clientID: nil) }.foregroundStyle(Color.tallyAccent)
+                        } else {
+                            Text("Add a task, such as Design, to track time to.")
+                            Button("New Task…") { adding = .newTask }.foregroundStyle(Color.tallyAccent)
+                        }
                     } else {
                         Section {
                             ProjectAndTaskPickers(projectID: $projectID, taskID: $taskID)
@@ -91,12 +101,13 @@ struct NewEntryScreen: View {
                 .padding(.bottom, 8)
             }
         }
-        .onAppear {
+        .onChange(of: isMissingWork, initial: true) {
             let recent = store.mostRecentEntry
             projectID = recent?.entry.projectID ?? store.projects.first?.id ?? ""
             taskID = recent?.entry.taskID ?? store.tasks.first?.id ?? ""
             date = store.selectedDate
         }
+        .sheet(item: $adding) { $0 }
         .asks($question)
     }
 
