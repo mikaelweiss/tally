@@ -169,7 +169,12 @@ struct WorkspaceSettings: View {
         SettingsPane(changes: changes) {
             FormSection {
                 ForEach(store.workspaces) { workspace in
-                    LabeledContent {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(workspace.name)
+                            Text(place(workspace)).font(.subheadline).foregroundStyle(Color.tallySecondary)
+                        }
+                        Spacer()
                         if workspace.connectionMode == .local {
                             Menu("More", systemImage: "ellipsis") { moveButton(workspace) }
                                 .labelStyle(.iconOnly)
@@ -178,10 +183,8 @@ struct WorkspaceSettings: View {
                                 .fixedSize()
                         } else if workspace.id == store.currentWorkspace?.id {
                             Text(store.isOffline ? "Offline" : store.isSyncing ? "Syncing" : "Synced")
+                                .foregroundStyle(Color.tallySecondary)
                         }
-                    } label: {
-                        Text(workspace.name)
-                        Text(place(workspace)).foregroundStyle(Color.tallySecondary)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
