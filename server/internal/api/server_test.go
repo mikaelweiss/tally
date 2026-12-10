@@ -366,4 +366,44 @@ func TestLocalToServerWorkspaceImport(t *testing.T) {
 	if len(entries) != 1 || entries[0].(map[string]any)["id"] != "le1" {
 		t.Fatalf("imported entry UUID not preserved: %+v", entries)
 	}
+	if entries[0].(map[string]any)["workspace_id"] != "local-ws-1" {
+		t.Fatalf("expected workspace_id on synced entries, got %+v", entries[0])
+	}
+}
+
+func TestStopActiveTimerEndpoint(t *testing.T) {
+	h := newTestHarness(t, api.ModeSelfHosted)
+	boot := decodeMap(t, h.do("POST", "/api/v1/auth/bootstrap", "", map[string]any{
+		"display_name": "Mikael", "workspace_name": "Studio",
+	}))
+	token := boot["token"].(string)
+	wsID := boot["workspace_id"].(string)
+
+	c1 := decodeMap(t, h.do("POST", "/api/v1/workspaces/"+wsID+"/clients", token, map[string]any{"name": "Acme"}))["id"].(string)
+	p1 := decodeMap(t, h.do("POST", "/api/v1/workspaces/"+wsID+"/projects", token, map[string]any{
+		"client_id": c1, "name": "Web", "rate_method": "project", "hourly_rate_cents": 15000,
+	}))["id"].(string)
+	t1 := decodeMap(t, h.do("POST", "/api/v1/workspaces/"+wsID+"/tasks", token, map[string]any{"name": "Dev"}))["id"].(string)
+
+	h.do("POST", "/api/v1/workspaces/"+wsID+"/mutations", token, map[string]any{
+		"mutations": []map[string]any{
+			{"mutation_id": "m1", "type": "entry.upsert", "payload": map[string]any{"id": "e1", "project_id": p1, "task_id": t1, "entry_date": "2026-12-09"}},
+			{"mutation_id": "m2", "type": "timer.start", "payload": map[string]any{"segment_id": "s1", "time_entry_id": "e1", "started_at": "2026-12-09T12:00:00Z", "source": "macos"}},
+		},
+	})
+
+	stopRec := h.do("POST", "/api/v1/workspaces/"+wsID+"/timers/stop-active", token, nil)
+	if stopRec.Code != http.StatusOK {
+		t.Fatalf("stop-active failed: %d %s", stopRec.Code, stopRec.Body.String())
+	}
+	stopBody := decodeMap(t, stopRec)
+	if stopBody["stopped"] != true || stopBody["segment_id"] != "s1" {
+		t.Fatalf("expected stopped s1, got %+v", stopBody)
+	}
+
+	// Second call when nothing is running returns stopped: false cleanly.
+	stopRec2 := h.do("POST", "/api/v1/workspaces/"+wsID+"/timers/stop-active", token, nil)
+	if decodeMap(t, stopRec2)["stopped"] != false {
+		t.Fatalf("expected stopped=false when no active timer")
+	}
 }

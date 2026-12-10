@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tally-push-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    "APNS_BUNDLE_ID": "org.weisssolutions.tally",
+    "APNS_ENVIRONMENT": "production"
+  }
+}

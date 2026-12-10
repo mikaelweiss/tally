@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/mikaelweiss/tally/server/internal/api"
 	"github.com/mikaelweiss/tally/server/internal/db"
+	"github.com/mikaelweiss/tally/server/internal/email"
+	"github.com/mikaelweiss/tally/server/internal/watchdog"
 	"github.com/mikaelweiss/tally/server/web"
 )
 
@@ -18,6 +24,9 @@ func main() {
 	mode := flag.String("mode", string(api.ModeSelfHosted), "server mode: self-hosted or cloud")
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	dbPath := flag.String("db", "./tally.sqlite", "path to SQLite database file")
+	tlsCert := flag.String("tls-cert", "", "optional path to TLS certificate PEM")
+	tlsKey := flag.String("tls-key", "", "optional path to TLS private key PEM")
+	pushRelayURL := flag.String("push-relay-url", os.Getenv("PUSH_RELAY_URL"), "stateless APNs push relay URL")
 	flag.Parse()
 
 	store, err := db.Open(*dbPath)
@@ -27,16 +36,29 @@ func main() {
 	defer store.Close()
 
 	var landingFS fs.FS
+	var emailSender api.EmailSender
 	if api.Mode(*mode) == api.ModeCloud {
 		landingFS = web.FS
+		if key := os.Getenv("RESEND_API_KEY"); key != "" {
+			emailSender = email.NewResendSender(key, os.Getenv("RESEND_FROM"))
+		}
 	}
 
 	srv := api.NewServer(api.Config{
-		Mode:      api.Mode(*mode),
-		Version:   version,
-		Store:     store,
-		LandingFS: landingFS,
+		Mode:        api.Mode(*mode),
+		Version:     version,
+		Store:       store,
+		EmailSender: emailSender,
+		LandingFS:   landingFS,
 	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if *pushRelayURL != "" {
+		wd := watchdog.New(store.DB, watchdog.NewRelayPushSender(*pushRelayURL, os.Getenv("PUSH_RELAY_SECRET")), nil)
+		go wd.Run(ctx, time.Minute)
+	}
 
 	httpServer := &http.Server{
 		Addr:              *addr,
@@ -44,8 +66,21 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+	}()
+
 	log.Printf("tally-server %s (%s) listening on %s", version, *mode, *addr)
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("listen: %v", err)
+	var serveErr error
+	if *tlsCert != "" && *tlsKey != "" {
+		serveErr = httpServer.ListenAndServeTLS(*tlsCert, *tlsKey)
+	} else {
+		serveErr = httpServer.ListenAndServe()
+	}
+	if serveErr != nil && serveErr != http.ErrServerClosed {
+		log.Fatalf("listen: %v", serveErr)
 	}
 }

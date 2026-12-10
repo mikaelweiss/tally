@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER_DIR="$ROOT_DIR/server"
-OUT_DIR="${OUT_DIR:-$ROOT_DIR/apple/macOS/Resources/Binaries}"
+OUT_DIR="${OUT_DIR:-$ROOT_DIR/apple/macOS/Tally/Resources/Binaries}"
 VERSION="${TALLY_VERSION:-0.1.0-dev}"
 
 mkdir -p "$OUT_DIR"

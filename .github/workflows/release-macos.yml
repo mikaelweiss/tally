@@ -1,0 +1,123 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - 'macos-v*'
+
+env:
+  APP_NAME: "Tally"
+
+jobs:
+  build-and-release:
+    runs-on: [self-hosted, macOS, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+
+      - name: Cross-compile static tally-server binaries
+        run: |
+          VERSION="${GITHUB_REF_NAME#macos-v}"
+          TALLY_VERSION="$VERSION" OUT_DIR="$PWD/apple/macOS/Tally/Resources/Binaries" ./scripts/build-server.sh
+
+      - name: Generate Xcode project
+        run: |
+          cd apple/macOS
+          xcodegen generate --spec project.yml --quiet
+
+      - name: Import Developer ID certificate
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH=$RUNNER_TEMP/certificate.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          echo -n "$P12_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user > "$RUNNER_TEMP/keychains-before.txt"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+      - name: Build and archive
+        run: |
+          xcodebuild clean archive \
+            -project apple/macOS/Tally.xcodeproj \
+            -scheme Tally \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/Tally.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM=976SMHMA6R
+
+      - name: Export archive
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Tally.xcarchive" \
+            -exportOptionsPlist apple/macOS/ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export"
+
+      - name: Create DMG
+        run: |
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/pip" install --quiet dmgbuild==1.6.5
+          "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" \
+            -s scripts/dmg-settings.py \
+            -D app="$RUNNER_TEMP/export/$APP_NAME.app" \
+            "$APP_NAME" \
+            "$RUNNER_TEMP/Tally.dmg"
+
+      - name: Notarize DMG
+        env:
+          API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_KEY_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          echo -n "$API_KEY_BASE64" | base64 --decode -o "$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8"
+          xcrun notarytool submit "$RUNNER_TEMP/Tally.dmg" \
+            --key "$RUNNER_TEMP/AuthKey_${API_KEY_ID}.p8" \
+            --key-id "$API_KEY_ID" \
+            --issuer "$API_KEY_ISSUER" \
+            --wait
+          xcrun stapler staple "$RUNNER_TEMP/Tally.dmg"
+
+      - name: Sign update with Sparkle EdDSA and publish release
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          curl -L "https://github.com/sparkle-project/Sparkle/releases/download/2.9.1/Sparkle-2.9.1.tar.xz" -o "$RUNNER_TEMP/sparkle.tar.xz"
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          SIGNATURE=$(echo -n "$SPARKLE_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle/bin/sign_update" "$RUNNER_TEMP/Tally.dmg" --ed-key-file -)
+          VERSION="${GITHUB_REF_NAME#macos-v}"
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$RUNNER_TEMP/export/$APP_NAME.app/Contents/Info.plist")
+          DMG_SIZE=$(stat -f%z "$RUNNER_TEMP/Tally.dmg")
+          gh release create "v${VERSION}" "$RUNNER_TEMP/Tally.dmg#Tally.dmg" \
+            --repo mikaelweiss/tally-releases \
+            --title "Tally ${VERSION}" \
+            --notes "Tally ${VERSION}" \
+            --latest
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/mikaelweiss/tally-releases.git" "$RUNNER_TEMP/tally-releases"
+          DOWNLOAD_URL="https://github.com/mikaelweiss/tally-releases/releases/download/v${VERSION}/Tally.dmg"
+          python3 scripts/append-appcast.py "$RUNNER_TEMP/tally-releases/appcast.xml" "$VERSION" "$BUILD" "$DMG_SIZE" "$DOWNLOAD_URL" "$SIGNATURE"
+          cd "$RUNNER_TEMP/tally-releases"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add appcast.xml
+          git commit -m "Update appcast for v${VERSION}"
+          git push
+
+      - name: Clean up signing material
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/keychains-before.txt" ]; then
+            xargs security list-keychains -d user -s < "$RUNNER_TEMP/keychains-before.txt"
+          fi
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true

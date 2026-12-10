@@ -147,3 +147,90 @@ import Testing
     #expect(totals.taxCents == 1890)
     #expect(totals.totalCents == 25515)
 }
+
+@Test func localWorkspaceInvoicingVoidingAndReports() throws {
+    let db = try TallyDatabase.inMemory()
+    let repo = WorkspaceRepository(db: db)
+
+    let ws = try repo.createLocalWorkspace(
+        name: "Weiss Solutions",
+        ownerName: "Mikael",
+        initialClientName: "Northstar Labs",
+        initialProjectName: "Brand & Web",
+        initialHourlyRateCents: 15000
+    )
+    let client = try #require(try repo.listClients(workspaceID: ws.id).first)
+    let project = try #require(try repo.listProjects(workspaceID: ws.id).first)
+    let task = try #require(try repo.listTasks(workspaceID: ws.id).first)
+
+    try repo.saveCostRate(MemberCostRate(
+        workspaceID: ws.id,
+        memberID: ws.currentMemberID,
+        rateCents: 8000,
+        effectiveFrom: "2026-01-01"
+    ))
+
+    _ = try repo.createEntry(
+        workspace: ws,
+        projectID: project.id,
+        taskID: task.id,
+        entryDate: "2026-12-09",
+        notes: "Checkout, mobile pass",
+        initialMinutes: 120
+    )
+
+    let report = try repo.computeReport(workspaceID: ws.id, fromDate: "2026-12-01", toDate: "2026-12-31")
+    #expect(report.totalMinutes == 120)
+    #expect(report.billableCents == 30000)
+    #expect(report.costCents == 16000)
+    #expect(report.profitCents == 14000)
+
+    let (inv1, lines1) = try repo.createLocalInvoice(
+        workspace: ws,
+        clientID: client.id,
+        fromDate: "2026-12-01",
+        toDate: "2026-12-31",
+        issueDate: "2026-12-09",
+        dueDate: "2027-01-08",
+        grouping: .task,
+        rounding: .none,
+        includeNotes: true
+    )
+    #expect(inv1.invoiceNumber == "INV-0001")
+    #expect(lines1.count == 1)
+    #expect(inv1.totalCents == 30000)
+
+    // Attempting to invoice the same entries again must throw.
+    #expect(throws: TallyUserError.self) {
+        _ = try repo.createLocalInvoice(
+            workspace: ws,
+            clientID: client.id,
+            fromDate: "2026-12-01",
+            toDate: "2026-12-31",
+            issueDate: "2026-12-09",
+            dueDate: "2027-01-08",
+            grouping: .task,
+            rounding: .none,
+            includeNotes: true
+        )
+    }
+
+    // Voiding releases entries and next invoice gets INV-0002.
+    try repo.voidLocalInvoice(workspaceID: ws.id, invoiceID: inv1.id)
+    let (inv2, _) = try repo.createLocalInvoice(
+        workspace: ws,
+        clientID: client.id,
+        fromDate: "2026-12-01",
+        toDate: "2026-12-31",
+        issueDate: "2026-12-09",
+        dueDate: "2027-01-08",
+        grouping: .task,
+        rounding: .none,
+        includeNotes: true
+    )
+    #expect(inv2.invoiceNumber == "INV-0002")
+
+    // CSV properly quotes notes containing commas.
+    let csv = ExportRenderer.renderTimesheetCSV(entries: report.entries)
+    #expect(csv.contains("\"Checkout, mobile pass\""))
+}

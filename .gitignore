@@ -2,6 +2,8 @@
 .build/
 .swiftpm/
 DerivedData/
+build/
+*.xcodeproj/
 *.xcuserdata
 *.xcscmblueprint
 *.sqlite
@@ -9,6 +11,7 @@ DerivedData/
 *.sqlite-shm
 server/bin/
 server/tally-server
-apple/macOS/Resources/Binaries/
+apple/macOS/Tally/Resources/Binaries/*
+!apple/macOS/Tally/Resources/Binaries/.gitkeep
 push-relay/node_modules/
 push-relay/.wrangler/

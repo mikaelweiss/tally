@@ -29,6 +29,7 @@ type syncWorkspace struct {
 
 type syncMember struct {
 	ID                       string  `json:"id"`
+	WorkspaceID              string  `json:"workspace_id"`
 	UserID                   string  `json:"user_id"`
 	DisplayName              string  `json:"display_name"`
 	Email                    string  `json:"email"`
@@ -41,6 +42,7 @@ type syncMember struct {
 
 type syncCostRate struct {
 	ID            string  `json:"id"`
+	WorkspaceID   string  `json:"workspace_id"`
 	MemberID      string  `json:"member_id"`
 	RateCents     int64   `json:"rate_cents"`
 	EffectiveFrom string  `json:"effective_from"`
@@ -50,6 +52,7 @@ type syncCostRate struct {
 
 type syncClient struct {
 	ID              string  `json:"id"`
+	WorkspaceID     string  `json:"workspace_id"`
 	Name            string  `json:"name"`
 	Address         string  `json:"address"`
 	Email           string  `json:"email"`
@@ -62,6 +65,7 @@ type syncClient struct {
 
 type syncProject struct {
 	ID              string  `json:"id"`
+	WorkspaceID     string  `json:"workspace_id"`
 	ClientID        string  `json:"client_id"`
 	Name            string  `json:"name"`
 	Code            string  `json:"code"`
@@ -77,6 +81,7 @@ type syncProject struct {
 
 type syncTask struct {
 	ID                     string  `json:"id"`
+	WorkspaceID            string  `json:"workspace_id"`
 	Name                   string  `json:"name"`
 	DefaultBillable        bool    `json:"default_billable"`
 	DefaultHourlyRateCents int64   `json:"default_hourly_rate_cents"`
@@ -87,6 +92,7 @@ type syncTask struct {
 
 type syncProjectTask struct {
 	ID              string  `json:"id"`
+	WorkspaceID     string  `json:"workspace_id"`
 	ProjectID       string  `json:"project_id"`
 	TaskID          string  `json:"task_id"`
 	Billable        bool    `json:"billable"`
@@ -97,6 +103,7 @@ type syncProjectTask struct {
 
 type syncProjectMember struct {
 	ID                      string  `json:"id"`
+	WorkspaceID             string  `json:"workspace_id"`
 	ProjectID               string  `json:"project_id"`
 	MemberID                string  `json:"member_id"`
 	HourlyRateOverrideCents *int64  `json:"hourly_rate_override_cents,omitempty"`
@@ -106,6 +113,7 @@ type syncProjectMember struct {
 
 type syncTimeEntry struct {
 	ID                string  `json:"id"`
+	WorkspaceID       string  `json:"workspace_id"`
 	MemberID          string  `json:"member_id"`
 	ProjectID         string  `json:"project_id"`
 	TaskID            string  `json:"task_id"`
@@ -122,6 +130,7 @@ type syncTimeEntry struct {
 
 type syncTimeSegment struct {
 	ID          string  `json:"id"`
+	WorkspaceID string  `json:"workspace_id"`
 	TimeEntryID string  `json:"time_entry_id"`
 	StartedAt   string  `json:"started_at"`
 	EndedAt     *string `json:"ended_at,omitempty"`
@@ -132,6 +141,7 @@ type syncTimeSegment struct {
 
 type syncTimesheetWeek struct {
 	ID            string  `json:"id"`
+	WorkspaceID   string  `json:"workspace_id"`
 	MemberID      string  `json:"member_id"`
 	WeekStartDate string  `json:"week_start_date"`
 	Status        string  `json:"status"`
@@ -144,6 +154,7 @@ type syncTimesheetWeek struct {
 
 type syncInvoice struct {
 	ID                 string  `json:"id"`
+	WorkspaceID        string  `json:"workspace_id"`
 	ClientID           string  `json:"client_id"`
 	InvoiceNumber      string  `json:"invoice_number"`
 	Status             string  `json:"status"`
@@ -166,6 +177,7 @@ type syncInvoice struct {
 
 type syncInvoiceLine struct {
 	ID              string `json:"id"`
+	WorkspaceID     string `json:"workspace_id"`
 	InvoiceID       string `json:"invoice_id"`
 	SortOrder       int    `json:"sort_order"`
 	Description     string `json:"description"`
@@ -232,7 +244,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM workspace_members WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for mRows.Next() {
-			var m syncMember
+			m := syncMember{WorkspaceID: mc.WorkspaceID}
 			var act int
 			var del sql.NullString
 			if err := mRows.Scan(&m.ID, &m.UserID, &m.DisplayName, &m.Email, &m.Role, &m.DefaultBillableRateCents, &act, &m.SyncSeq, &del); err == nil {
@@ -260,7 +272,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 			FROM member_cost_rates WHERE workspace_id = ? AND sync_seq > ?
 		`, mc.WorkspaceID, since); err == nil {
 			for cRows.Next() {
-				var c syncCostRate
+				c := syncCostRate{WorkspaceID: mc.WorkspaceID}
 				var del sql.NullString
 				if err := cRows.Scan(&c.ID, &c.MemberID, &c.RateCents, &c.EffectiveFrom, &c.SyncSeq, &del); err == nil {
 					if del.Valid {
@@ -281,7 +293,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM projects WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for pRows.Next() {
-			var p syncProject
+			p := syncProject{WorkspaceID: mc.WorkspaceID}
 			var bill, arch int
 			var del sql.NullString
 			if err := pRows.Scan(&p.ID, &p.ClientID, &p.Name, &p.Code, &bill, &p.RateMethod, &p.HourlyRateCents, &p.BudgetType, &p.BudgetValue, &arch, &p.SyncSeq, &del); err == nil {
@@ -311,7 +323,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM clients WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for clRows.Next() {
-			var c syncClient
+			c := syncClient{WorkspaceID: mc.WorkspaceID}
 			var arch int
 			var del sql.NullString
 			if err := clRows.Scan(&c.ID, &c.Name, &c.Address, &c.Email, &c.Currency, &c.DefaultRounding, &arch, &c.SyncSeq, &del); err == nil {
@@ -339,7 +351,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM tasks WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for tRows.Next() {
-			var t syncTask
+			t := syncTask{WorkspaceID: mc.WorkspaceID}
 			var bill, arch int
 			var del sql.NullString
 			if err := tRows.Scan(&t.ID, &t.Name, &bill, &t.DefaultHourlyRateCents, &arch, &t.SyncSeq, &del); err == nil {
@@ -364,7 +376,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM project_tasks WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for ptRows.Next() {
-			var pt syncProjectTask
+			pt := syncProjectTask{WorkspaceID: mc.WorkspaceID}
 			var bill int
 			var rate sql.NullInt64
 			var del sql.NullString
@@ -393,7 +405,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 		FROM project_members WHERE workspace_id = ? AND sync_seq > ?
 	`, mc.WorkspaceID, since); err == nil {
 		for pmRows.Next() {
-			var pm syncProjectMember
+			pm := syncProjectMember{WorkspaceID: mc.WorkspaceID}
 			var rate sql.NullInt64
 			var del sql.NullString
 			if err := pmRows.Scan(&pm.ID, &pm.ProjectID, &pm.MemberID, &rate, &pm.SyncSeq, &del); err == nil {
@@ -427,7 +439,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	}
 	if eRows, err := s.store.DB.QueryContext(ctx, entryQuery, entryArgs...); err == nil {
 		for eRows.Next() {
-			var e syncTimeEntry
+			e := syncTimeEntry{WorkspaceID: mc.WorkspaceID}
 			var bill int
 			var invID, del sql.NullString
 			if err := eRows.Scan(&e.ID, &e.MemberID, &e.ProjectID, &e.TaskID, &e.EntryDate, &e.Notes, &bill,
@@ -464,7 +476,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	}
 	if sRows, err := s.store.DB.QueryContext(ctx, segQuery, segArgs...); err == nil {
 		for sRows.Next() {
-			var seg syncTimeSegment
+			seg := syncTimeSegment{WorkspaceID: mc.WorkspaceID}
 			var ended, del sql.NullString
 			if err := sRows.Scan(&seg.ID, &seg.TimeEntryID, &seg.StartedAt, &ended, &seg.Source, &seg.SyncSeq, &del); err == nil {
 				if ended.Valid {
@@ -491,7 +503,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 	}
 	if wRows, err := s.store.DB.QueryContext(ctx, wkQuery, wkArgs...); err == nil {
 		for wRows.Next() {
-			var wk syncTimesheetWeek
+			wk := syncTimesheetWeek{WorkspaceID: mc.WorkspaceID}
 			var sub, revBy, revAt sql.NullString
 			if err := wRows.Scan(&wk.ID, &wk.MemberID, &wk.WeekStartDate, &wk.Status, &sub, &revBy, &revAt, &wk.ReturnNote, &wk.SyncSeq); err == nil {
 				if sub.Valid {
@@ -520,7 +532,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 			FROM invoices WHERE workspace_id = ? AND sync_seq > ?
 		`, mc.WorkspaceID, since); err == nil {
 			for iRows.Next() {
-				var inv syncInvoice
+				inv := syncInvoice{WorkspaceID: mc.WorkspaceID}
 				var sent, paid, del sql.NullString
 				if err := iRows.Scan(&inv.ID, &inv.ClientID, &inv.InvoiceNumber, &inv.Status, &inv.IssueDate, &inv.DueDate, &inv.Currency,
 					&inv.GroupingMode, &inv.RoundingMode, &inv.TaxPercentBps, &inv.DiscountPercentBps,
@@ -544,7 +556,7 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request, mc membe
 			FROM invoice_line_items WHERE workspace_id = ? AND sync_seq > ?
 		`, mc.WorkspaceID, since); err == nil {
 			for ilRows.Next() {
-				var li syncInvoiceLine
+				li := syncInvoiceLine{WorkspaceID: mc.WorkspaceID}
 				if err := ilRows.Scan(&li.ID, &li.InvoiceID, &li.SortOrder, &li.Description, &li.QuantityMinutes, &li.UnitRateCents, &li.AmountCents, &li.SyncSeq); err == nil {
 					invoiceLines = append(invoiceLines, li)
 				}
@@ -924,6 +936,53 @@ func (s *Server) applyTimerStop(ctx context.Context, tx *sql.Tx, mc memberContex
 		return mutationResult{MutationID: mutID, Status: "rejected", Code: "server_error", Message: "Could not stop timer."}
 	}
 	return mutationResult{MutationID: mutID, Status: "applied", SyncSeq: seq}
+}
+
+// handleStopActiveTimer stops the caller's currently running segment (used by iOS push notification actions).
+func (s *Server) handleStopActiveTimer(w http.ResponseWriter, r *http.Request, mc memberContext) {
+	ctx := r.Context()
+	tx, err := s.store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not stop the active timer.")
+		return
+	}
+	defer tx.Rollback()
+
+	now := s.nowRFC3339()
+	var segID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT ts.id
+		FROM time_segments ts
+		JOIN time_entries te ON te.id = ts.time_entry_id
+		WHERE ts.workspace_id = ? AND te.member_id = ? AND ts.ended_at IS NULL AND ts.deleted_at IS NULL
+		LIMIT 1
+	`, mc.WorkspaceID, mc.MemberID).Scan(&segID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusOK, map[string]any{"stopped": false})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not find the active timer.")
+		return
+	}
+
+	seq, err := db.NextSyncSeq(ctx, tx, mc.WorkspaceID, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not stop the active timer.")
+		return
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE time_segments SET ended_at = ?, sync_seq = ?, updated_at = ? WHERE id = ?
+	`, now, seq, now, segID); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not stop the active timer.")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "Could not stop the active timer.")
+		return
+	}
+	s.hub.Notify(mc.WorkspaceID, seq)
+	writeJSON(w, http.StatusOK, map[string]any{"stopped": true, "segment_id": segID, "sync_seq": seq})
 }
 
 // handleEvents streams lightweight {"seq": N} wake-up pings over SSE.

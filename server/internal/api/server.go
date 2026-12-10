@@ -113,6 +113,7 @@ func (s *Server) registerRoutes() {
 	// Sync & SSE
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspaceID}/sync", s.requireMember(s.handleSyncPull))
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/mutations", s.requireMember(s.handlePushMutations))
+	s.mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/timers/stop-active", s.requireMember(s.handleStopActiveTimer))
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspaceID}/events", s.requireMember(s.handleEvents))
 
 	// Timesheet approvals

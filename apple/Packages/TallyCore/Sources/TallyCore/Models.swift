@@ -6,7 +6,7 @@ public enum TimerMode: String, Codable, Sendable, CaseIterable {
     case startEnd = "start_end"
 }
 
-public enum MemberRole: String, Codable, Sendable {
+public enum MemberRole: String, Codable, Sendable, CaseIterable {
     case admin
     case member
 }
@@ -25,6 +25,18 @@ public enum RoundingMode: String, Codable, Sendable, CaseIterable {
     case up6 = "up_6"
     case up15 = "up_15"
     case up30 = "up_30"
+
+    public var displayName: String {
+        switch self {
+        case .none: "No rounding"
+        case .nearest6: "Nearest 6 min"
+        case .nearest15: "Nearest 15 min"
+        case .nearest30: "Nearest 30 min"
+        case .up6: "Up to 6 min"
+        case .up15: "Up to 15 min"
+        case .up30: "Up to 30 min"
+        }
+    }
 }
 
 public enum GroupingMode: String, Codable, Sendable, CaseIterable {
@@ -33,6 +45,16 @@ public enum GroupingMode: String, Codable, Sendable, CaseIterable {
     case person
     case detailed
     case total
+
+    public var displayName: String {
+        switch self {
+        case .task: "Task"
+        case .project: "Project"
+        case .person: "Person"
+        case .detailed: "Detailed (per entry)"
+        case .total: "Single total"
+        }
+    }
 }
 
 public enum LockedReason: String, Codable, Sendable {
@@ -48,7 +70,7 @@ public enum TimesheetStatus: String, Codable, Sendable {
     case approved
 }
 
-public enum InvoiceStatus: String, Codable, Sendable {
+public enum InvoiceStatus: String, Codable, Sendable, CaseIterable {
     case draft
     case sent
     case paid
@@ -61,13 +83,29 @@ public enum WorkspaceConnectionMode: String, Codable, Sendable {
     case cloud
 }
 
-public struct Workspace: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct BusinessProfile: Codable, Sendable, Equatable {
+    public var companyName: String
+    public var email: String
+    public var address: String
+    public var taxID: String
+
+    public init(companyName: String = "", email: String = "", address: String = "", taxID: String = "") {
+        self.companyName = companyName
+        self.email = email
+        self.address = address
+        self.taxID = taxID
+    }
+}
+
+public struct Workspace: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "workspaces"
 
     public var id: String
     public var name: String
     public var connectionMode: WorkspaceConnectionMode
     public var serverURL: String?
+    public var currentMemberID: String
+    public var currentRole: MemberRole
     public var timerMode: TimerMode
     public var weekStartDay: Int
     public var approvalsEnabled: Bool
@@ -79,11 +117,28 @@ public struct Workspace: Codable, Sendable, Equatable, FetchableRecord, Persista
     public var lastSyncSeq: Int64
     public var updatedAt: String
 
+    public var businessProfile: BusinessProfile {
+        get {
+            guard let data = businessProfileJSON.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(BusinessProfile.self, from: data) else {
+                return BusinessProfile(companyName: name)
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                businessProfileJSON = String(decoding: data, as: UTF8.self)
+            }
+        }
+    }
+
     public init(
         id: String = UUID().uuidString.lowercased(),
         name: String,
         connectionMode: WorkspaceConnectionMode = .local,
         serverURL: String? = nil,
+        currentMemberID: String = "local-owner",
+        currentRole: MemberRole = .admin,
         timerMode: TimerMode = .duration,
         weekStartDay: Int = 1,
         approvalsEnabled: Bool = false,
@@ -99,6 +154,8 @@ public struct Workspace: Codable, Sendable, Equatable, FetchableRecord, Persista
         self.name = name
         self.connectionMode = connectionMode
         self.serverURL = serverURL
+        self.currentMemberID = currentMemberID
+        self.currentRole = currentRole
         self.timerMode = timerMode
         self.weekStartDay = weekStartDay
         self.approvalsEnabled = approvalsEnabled
@@ -115,6 +172,8 @@ public struct Workspace: Codable, Sendable, Equatable, FetchableRecord, Persista
         case id, name
         case connectionMode = "connection_mode"
         case serverURL = "server_url"
+        case currentMemberID = "current_member_id"
+        case currentRole = "current_role"
         case timerMode = "timer_mode"
         case weekStartDay = "week_start_day"
         case approvalsEnabled = "approvals_enabled"
@@ -128,7 +187,96 @@ public struct Workspace: Codable, Sendable, Equatable, FetchableRecord, Persista
     }
 }
 
-public struct Client: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct WorkspaceMember: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "workspace_members"
+
+    public var id: String
+    public var workspaceID: String
+    public var userID: String
+    public var displayName: String
+    public var email: String
+    public var role: MemberRole
+    public var defaultBillableRateCents: Int64
+    public var active: Bool
+    public var syncSeq: Int64
+    public var deletedAt: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        userID: String = UUID().uuidString.lowercased(),
+        displayName: String,
+        email: String = "",
+        role: MemberRole = .member,
+        defaultBillableRateCents: Int64 = 0,
+        active: Bool = true,
+        syncSeq: Int64 = 0,
+        deletedAt: String? = nil
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.userID = userID
+        self.displayName = displayName
+        self.email = email
+        self.role = role
+        self.defaultBillableRateCents = defaultBillableRateCents
+        self.active = active
+        self.syncSeq = syncSeq
+        self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, email, role, active
+        case workspaceID = "workspace_id"
+        case userID = "user_id"
+        case displayName = "display_name"
+        case defaultBillableRateCents = "default_billable_rate_cents"
+        case syncSeq = "sync_seq"
+        case deletedAt = "deleted_at"
+    }
+}
+
+public struct MemberCostRate: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "member_cost_rates"
+
+    public var id: String
+    public var workspaceID: String
+    public var memberID: String
+    public var rateCents: Int64
+    public var effectiveFrom: String
+    public var syncSeq: Int64
+    public var deletedAt: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        memberID: String,
+        rateCents: Int64,
+        effectiveFrom: String,
+        syncSeq: Int64 = 0,
+        deletedAt: String? = nil
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.memberID = memberID
+        self.rateCents = rateCents
+        self.effectiveFrom = effectiveFrom
+        self.syncSeq = syncSeq
+        self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case workspaceID = "workspace_id"
+        case memberID = "member_id"
+        case rateCents = "rate_cents"
+        case effectiveFrom = "effective_from"
+        case syncSeq = "sync_seq"
+        case deletedAt = "deleted_at"
+    }
+}
+
+public struct Client: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "clients"
 
     public var id: String
@@ -175,7 +323,7 @@ public struct Client: Codable, Sendable, Equatable, FetchableRecord, Persistable
     }
 }
 
-public struct Project: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct Project: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "projects"
 
     public var id: String
@@ -227,7 +375,7 @@ public struct Project: Codable, Sendable, Equatable, FetchableRecord, Persistabl
     }
 }
 
-public struct TaskItem: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct TaskItem: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "tasks"
 
     public var id: String
@@ -269,7 +417,90 @@ public struct TaskItem: Codable, Sendable, Equatable, FetchableRecord, Persistab
     }
 }
 
-public struct TimeEntry: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct ProjectTask: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "project_tasks"
+
+    public var id: String
+    public var workspaceID: String
+    public var projectID: String
+    public var taskID: String
+    public var billable: Bool
+    public var hourlyRateCents: Int64?
+    public var syncSeq: Int64
+    public var deletedAt: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        projectID: String,
+        taskID: String,
+        billable: Bool = true,
+        hourlyRateCents: Int64? = nil,
+        syncSeq: Int64 = 0,
+        deletedAt: String? = nil
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.projectID = projectID
+        self.taskID = taskID
+        self.billable = billable
+        self.hourlyRateCents = hourlyRateCents
+        self.syncSeq = syncSeq
+        self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, billable
+        case workspaceID = "workspace_id"
+        case projectID = "project_id"
+        case taskID = "task_id"
+        case hourlyRateCents = "hourly_rate_cents"
+        case syncSeq = "sync_seq"
+        case deletedAt = "deleted_at"
+    }
+}
+
+public struct ProjectMember: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "project_members"
+
+    public var id: String
+    public var workspaceID: String
+    public var projectID: String
+    public var memberID: String
+    public var hourlyRateOverrideCents: Int64?
+    public var syncSeq: Int64
+    public var deletedAt: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        projectID: String,
+        memberID: String,
+        hourlyRateOverrideCents: Int64? = nil,
+        syncSeq: Int64 = 0,
+        deletedAt: String? = nil
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.projectID = projectID
+        self.memberID = memberID
+        self.hourlyRateOverrideCents = hourlyRateOverrideCents
+        self.syncSeq = syncSeq
+        self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case workspaceID = "workspace_id"
+        case projectID = "project_id"
+        case memberID = "member_id"
+        case hourlyRateOverrideCents = "hourly_rate_override_cents"
+        case syncSeq = "sync_seq"
+        case deletedAt = "deleted_at"
+    }
+}
+
+public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "time_entries"
 
     public var id: String
@@ -339,7 +570,7 @@ public struct TimeEntry: Codable, Sendable, Equatable, FetchableRecord, Persista
     }
 }
 
-public struct TimeSegment: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct TimeSegment: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "time_segments"
 
     public var id: String
@@ -386,7 +617,194 @@ public struct TimeSegment: Codable, Sendable, Equatable, FetchableRecord, Persis
     }
 }
 
-public struct PendingMutation: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct TimesheetWeek: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "timesheet_weeks"
+
+    public var id: String
+    public var workspaceID: String
+    public var memberID: String
+    public var weekStartDate: String
+    public var status: TimesheetStatus
+    public var submittedAt: String?
+    public var reviewedBy: String?
+    public var reviewedAt: String?
+    public var returnNote: String
+    public var syncSeq: Int64
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        memberID: String,
+        weekStartDate: String,
+        status: TimesheetStatus = .open,
+        submittedAt: String? = nil,
+        reviewedBy: String? = nil,
+        reviewedAt: String? = nil,
+        returnNote: String = "",
+        syncSeq: Int64 = 0
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.memberID = memberID
+        self.weekStartDate = weekStartDate
+        self.status = status
+        self.submittedAt = submittedAt
+        self.reviewedBy = reviewedBy
+        self.reviewedAt = reviewedAt
+        self.returnNote = returnNote
+        self.syncSeq = syncSeq
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, status
+        case workspaceID = "workspace_id"
+        case memberID = "member_id"
+        case weekStartDate = "week_start_date"
+        case submittedAt = "submitted_at"
+        case reviewedBy = "reviewed_by"
+        case reviewedAt = "reviewed_at"
+        case returnNote = "return_note"
+        case syncSeq = "sync_seq"
+    }
+}
+
+public struct Invoice: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "invoices"
+
+    public var id: String
+    public var workspaceID: String
+    public var clientID: String
+    public var invoiceNumber: String
+    public var status: InvoiceStatus
+    public var issueDate: String
+    public var dueDate: String
+    public var currency: String
+    public var groupingMode: GroupingMode
+    public var roundingMode: RoundingMode
+    public var taxPercentBps: Int64
+    public var discountPercentBps: Int64
+    public var subtotalCents: Int64
+    public var taxCents: Int64
+    public var totalCents: Int64
+    public var notes: String
+    public var sentAt: String?
+    public var paidAt: String?
+    public var syncSeq: Int64
+    public var deletedAt: String?
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        clientID: String,
+        invoiceNumber: String,
+        status: InvoiceStatus = .draft,
+        issueDate: String,
+        dueDate: String,
+        currency: String = "USD",
+        groupingMode: GroupingMode = .task,
+        roundingMode: RoundingMode = .none,
+        taxPercentBps: Int64 = 0,
+        discountPercentBps: Int64 = 0,
+        subtotalCents: Int64 = 0,
+        taxCents: Int64 = 0,
+        totalCents: Int64 = 0,
+        notes: String = "",
+        sentAt: String? = nil,
+        paidAt: String? = nil,
+        syncSeq: Int64 = 0,
+        deletedAt: String? = nil
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.clientID = clientID
+        self.invoiceNumber = invoiceNumber
+        self.status = status
+        self.issueDate = issueDate
+        self.dueDate = dueDate
+        self.currency = currency
+        self.groupingMode = groupingMode
+        self.roundingMode = roundingMode
+        self.taxPercentBps = taxPercentBps
+        self.discountPercentBps = discountPercentBps
+        self.subtotalCents = subtotalCents
+        self.taxCents = taxCents
+        self.totalCents = totalCents
+        self.notes = notes
+        self.sentAt = sentAt
+        self.paidAt = paidAt
+        self.syncSeq = syncSeq
+        self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, currency, notes
+        case workspaceID = "workspace_id"
+        case clientID = "client_id"
+        case invoiceNumber = "invoice_number"
+        case issueDate = "issue_date"
+        case dueDate = "due_date"
+        case groupingMode = "grouping_mode"
+        case roundingMode = "rounding_mode"
+        case taxPercentBps = "tax_percent_bps"
+        case discountPercentBps = "discount_percent_bps"
+        case subtotalCents = "subtotal_cents"
+        case taxCents = "tax_cents"
+        case totalCents = "total_cents"
+        case sentAt = "sent_at"
+        case paidAt = "paid_at"
+        case syncSeq = "sync_seq"
+        case deletedAt = "deleted_at"
+    }
+}
+
+public struct InvoiceLineItem: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "invoice_line_items"
+
+    public var id: String
+    public var workspaceID: String
+    public var invoiceID: String
+    public var sortOrder: Int
+    public var description: String
+    public var quantityMinutes: Int64
+    public var unitRateCents: Int64
+    public var amountCents: Int64
+    public var syncSeq: Int64
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        workspaceID: String,
+        invoiceID: String,
+        sortOrder: Int,
+        description: String,
+        quantityMinutes: Int64,
+        unitRateCents: Int64,
+        amountCents: Int64,
+        syncSeq: Int64 = 0
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.invoiceID = invoiceID
+        self.sortOrder = sortOrder
+        self.description = description
+        self.quantityMinutes = quantityMinutes
+        self.unitRateCents = unitRateCents
+        self.amountCents = amountCents
+        self.syncSeq = syncSeq
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, description
+        case workspaceID = "workspace_id"
+        case invoiceID = "invoice_id"
+        case sortOrder = "sort_order"
+        case quantityMinutes = "quantity_minutes"
+        case unitRateCents = "unit_rate_cents"
+        case amountCents = "amount_cents"
+        case syncSeq = "sync_seq"
+    }
+}
+
+public struct PendingMutation: Codable, Sendable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "pending_mutations"
 
     public var id: String
