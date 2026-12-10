@@ -180,7 +180,8 @@ func (s *Server) handleOTPRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.emailSender != nil {
 		if err := s.emailSender.SendOTP(r.Context(), email, code); err != nil {
-			writeError(w, http.StatusBadGateway, "email_failed", "Could not send the sign-in email. Please try again.")
+			// Cloudflare replaces the body of a 502, which would hide this message.
+			writeError(w, http.StatusServiceUnavailable, "email_failed", "Could not send the sign-in email. Please try again.")
 			return
 		}
 	}
