@@ -5,21 +5,10 @@ import TallyUI
 struct TimeView: View {
     enum Layout { case day, week }
 
-    private enum EntrySheet: Identifiable {
-        case new
-        case edit(TimeEntryDetail)
-
-        var id: String {
-            switch self {
-            case .new: "new"
-            case .edit(let detail): detail.id
-            }
-        }
-    }
-
     @Environment(AppStore.self) private var store
     @Bindable var navigation: MainNavigation
-    @State private var sheet: EntrySheet?
+    @State private var editing: TimeEntryDetail?
+    @State private var question: TimerQuestion?
     @State private var errorMessage: String?
     @State private var isSubmitting = false
     @State private var lockedEntry: TimeEntryDetail?
@@ -40,7 +29,7 @@ struct TimeView: View {
                 WeekStrip()
                 if store.dayEntries.isEmpty {
                     EmptyMessage("Nothing tracked yet", message: "Each hour you track adds a mark.") {
-                        if !isWeekClosed { PrimaryButton("New Entry") { sheet = .new } }
+                        if !isWeekClosed { PrimaryButton("New Entry") { navigation.isAddingEntry = true } }
                     }
                 } else {
                     entryList
@@ -71,17 +60,14 @@ struct TimeView: View {
                 .pickerStyle(.segmented)
             }
             ToolbarItem(placement: .primaryAction) {
-                PrimaryButton("New Entry") { sheet = .new }
+                PrimaryButton("New Entry") { navigation.isAddingEntry = true }
                     .keyboardShortcut("n")
                     .disabled(isWeekClosed)
             }
         }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .new: NewEntrySheet()
-            case .edit(let detail): EditEntrySheet(detail: detail)
-            }
-        }
+        .sheet(isPresented: $navigation.isAddingEntry) { NewEntrySheet() }
+        .sheet(item: $editing) { EditEntrySheet(detail: $0) }
+        .asks($question)
     }
 
     private var title: String {
@@ -95,6 +81,20 @@ struct TimeView: View {
         guard layout == .day else { return week }
         let day = store.dayEntries.reduce(Int64(0)) { $0 + $1.totalMinutes(asOf: store.now) }
         return "\(TimeMath.formatHM(minutes: day)) \(Calendar.current.isDateInToday(store.selectedDate) ? "today" : "that day"), \(week)"
+    }
+
+    private func toggle(_ detail: TimeEntryDetail) {
+        if detail.runningSegment != nil || TimerDay(store.selectedDate).canHoldTimer {
+            store.toggleTimer(for: detail)
+            return
+        }
+        question = TimerQuestion(store.selectedDate, start: { _ in
+            do {
+                try store.startToday(detail)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        })
     }
 
     private func move(_ step: Int) {
@@ -118,19 +118,19 @@ struct TimeView: View {
                 if let lock = lock(detail) {
                     LockSymbol().help(lock.label)
                 } else {
-                    TimerButton(isRunning: detail.runningSegment != nil) { store.toggleTimer(for: detail) }
+                    TimerButton(isRunning: detail.runningSegment != nil) { toggle(detail) }
                 }
             },
         ])
         .padding(.top, 10)
         .contextMenu(forSelectionType: TimeEntryDetail.ID.self) { ids in
             if let detail = editable(ids) {
-                Button("Edit…") { sheet = .edit(detail) }
+                Button("Edit…") { editing = detail }
                 Button("Delete…", role: .destructive) { deleting = detail }
             }
         } primaryAction: { ids in
             if let detail = editable(ids) {
-                sheet = .edit(detail)
+                editing = detail
             } else {
                 lockedEntry = store.dayEntries.first { ids.contains($0.id) }
             }

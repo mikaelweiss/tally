@@ -4,7 +4,9 @@ import TallyUI
 
 struct MenuBarView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var isAdding = false
+    @State private var question: TimerQuestion?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,7 +23,9 @@ struct MenuBarView: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                 }
-                if isAdding {
+                if let question {
+                    QuestionView(question: question) { self.question = nil }
+                } else if isAdding {
                     QuickEntryForm { isAdding = false }
                 } else {
                     days
@@ -33,6 +37,7 @@ struct MenuBarView: View {
         .frame(width: 348)
         .background(Color.tallyBackground)
         .foregroundStyle(Color.tallyText)
+        .onReceive(NotificationCenter.default.publisher(for: DockPresence.willShowWindow)) { _ in dismiss() }
     }
 
     private var notSetUp: some View {
@@ -179,13 +184,21 @@ struct MenuBarView: View {
             if detail.entry.isLocked {
                 LockSymbol()
             } else {
-                TimerButton(isRunning: isRunning) { store.toggleTimer(for: detail) }
+                TimerButton(isRunning: isRunning) { toggle(detail) }
             }
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .frame(height: 52)
         .background(isRunning ? Color.tallyRunning : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func toggle(_ detail: TimeEntryDetail) {
+        if detail.runningSegment != nil || TimerDay(store.selectedDate).canHoldTimer {
+            store.toggleTimer(for: detail)
+        } else {
+            question = TimerQuestion(store.selectedDate, start: { _ in try? store.startToday(detail) })
+        }
     }
 
     private var footer: some View {
@@ -205,6 +218,44 @@ struct MenuBarView: View {
     }
 }
 
+/// An alert would take focus and close the menu bar window, so it asks inside the window.
+private struct QuestionView: View {
+    let question: TimerQuestion
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(question.title).font(.system(size: 14, weight: .semibold))
+            Text(question.message).foregroundStyle(Color.tallySecondary)
+            VStack(spacing: 8) {
+                if let main = question.choices.first {
+                    Button { choose(main) } label: {
+                        PrimaryLabel("\(main.title)").frame(maxWidth: .infinity)
+                    }
+                    .primaryButtonStyle()
+                }
+                ForEach(question.choices.dropFirst()) { choice in
+                    Button { choose(choice) } label: {
+                        Text(choice.title).frame(maxWidth: .infinity)
+                    }
+                }
+                Button(action: onClose) { Text("Cancel").frame(maxWidth: .infinity) }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 8)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .tallyButtons()
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func choose(_ choice: TimerQuestion.Choice) {
+        onClose()
+        choice.action()
+    }
+}
+
 private struct QuickEntryForm: View {
     @Environment(AppStore.self) private var store
     let onClose: () -> Void
@@ -212,10 +263,19 @@ private struct QuickEntryForm: View {
     @State private var projectID = ""
     @State private var taskID = ""
     @State private var notes = ""
+    @State private var question: TimerQuestion?
     @State private var errorMessage: String?
     @FocusState private var isNotesFocused: Bool
 
     var body: some View {
+        if let question {
+            QuestionView(question: question) { self.question = nil }
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 8) {
             if store.projects.isEmpty || store.tasks.isEmpty {
                 Text(store.isAdmin ? "Add a client and project first." : "Ask an admin to add you to a project.")
@@ -253,17 +313,26 @@ private struct QuickEntryForm: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
         .onAppear {
+            isNotesFocused = true
+            guard projectID.isEmpty else { return }
             let recent = store.mostRecentEntry
             projectID = recent?.entry.projectID ?? store.projects.first?.id ?? ""
             taskID = recent?.entry.taskID ?? store.tasks.first?.id ?? ""
-            isNotesFocused = true
         }
     }
 
     private func start() {
+        question = TimerQuestion(store.selectedDate, start: start) {
+            onClose()
+            MainWindowController.shared.showNewEntry()
+        }
+        if question == nil { start(on: Date()) }
+    }
+
+    private func start(on day: Date) {
         do {
-            store.selectDate(Date())
-            try store.createEntry(projectID: projectID, taskID: taskID, notes: notes, date: Date())
+            store.selectDate(day)
+            try store.createEntry(projectID: projectID, taskID: taskID, notes: notes, date: day)
             onClose()
         } catch {
             errorMessage = error.localizedDescription

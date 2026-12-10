@@ -9,6 +9,7 @@ final class MainNavigation {
     var tab = MainTab.time
     var timeLayout = TimeView.Layout.day
     var selectedEntry: TimeEntryDetail.ID?
+    var isAddingEntry = false
     var reports = ReportsView.Options()
     var invoicePath: [DetailRoute] = []
     var invoiceClientID = ""

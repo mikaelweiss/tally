@@ -29,9 +29,10 @@ struct NewEntryScreen: View {
     @State private var taskID = ""
     @State private var notes = ""
     @State private var isBillable = true
-    @State private var isPast = false
+    @State private var isFinished = false
     @State private var date = Date()
     @State private var duration = ""
+    @State private var question: TimerQuestion?
     @State private var errorMessage: String?
 
     private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
@@ -51,9 +52,9 @@ struct NewEntryScreen: View {
                         Section {
                             TextField("Notes", text: $notes, prompt: Text("What are you working on?"), axis: .vertical)
                         }
-                        if isPast {
+                        if isFinished {
                             Section {
-                                DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                                DatePicker("Date", selection: $date, displayedComponents: .date)
                                 LabeledContent("Duration") {
                                     TextField("Duration", text: $duration, prompt: Text("1:30"))
                                         .keyboardType(.numbersAndPunctuation)
@@ -79,11 +80,11 @@ struct NewEntryScreen: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
-                    if isPast {
-                        WideButton("Add Entry") { save() }.disabled(!canTrack || minutes == nil)
+                    if isFinished {
+                        WideButton("Add Entry") { save(on: date) }.disabled(!canTrack || minutes == nil)
                     } else {
-                        WideButton("Start Timer") { save() }.disabled(!canTrack)
-                        WideButton("Add Past Time", isPrimary: false) { withAnimation { isPast = true } }.disabled(!canTrack)
+                        WideButton("Start Timer", action: startTimer).disabled(!canTrack)
+                        WideButton("Add Time", isPrimary: false, action: addTime).disabled(!canTrack)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -94,18 +95,24 @@ struct NewEntryScreen: View {
             let recent = store.mostRecentEntry
             projectID = recent?.entry.projectID ?? store.projects.first?.id ?? ""
             taskID = recent?.entry.taskID ?? store.tasks.first?.id ?? ""
-            if !Calendar.current.isDateInToday(store.selectedDate) {
-                isPast = true
-                date = min(store.selectedDate, Date())
-            }
+            date = store.selectedDate
         }
+        .asks($question)
     }
 
-    private func save() {
+    private func addTime() {
+        withAnimation { isFinished = true }
+    }
+
+    private func startTimer() {
+        question = TimerQuestion(store.selectedDate, start: save, addTime: addTime)
+        if question == nil { save(on: Date()) }
+    }
+
+    private func save(on day: Date) {
         do {
-            let day = isPast ? date : Date()
             store.selectDate(day)
-            try store.createEntry(projectID: projectID, taskID: taskID, notes: notes, date: day, nonBillable: !isBillable, minutes: isPast ? minutes : nil)
+            try store.createEntry(projectID: projectID, taskID: taskID, notes: notes, date: day, nonBillable: !isBillable, minutes: isFinished ? minutes : nil)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

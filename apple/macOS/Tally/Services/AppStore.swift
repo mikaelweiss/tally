@@ -233,6 +233,12 @@ final class AppStore {
         refreshAfterTimeChange()
     }
 
+    /// Starts a new entry today with the same details.
+    func startToday(_ detail: TimeEntryDetail) throws {
+        selectDate(Date())
+        try createEntry(projectID: detail.entry.projectID, taskID: detail.entry.taskID, notes: detail.entry.notes, date: Date(), nonBillable: detail.entry.nonBillable)
+    }
+
     func updateEntry(_ entryID: String, edit: TimeEntryEdit) throws {
         guard let ws = currentWorkspace else { return }
         try repo.updateEntry(workspace: ws, entryID: entryID, edit: edit)

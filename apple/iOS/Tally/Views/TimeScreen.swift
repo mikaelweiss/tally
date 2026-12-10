@@ -24,6 +24,7 @@ struct TimeScreen: View {
     @State private var noInvite: InviteLink?
     @State private var isSubmitting = false
     @State private var submitError: String?
+    @State private var question: TimerQuestion?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var title: String {
@@ -103,6 +104,7 @@ struct TimeScreen: View {
                 }
             }
             .sheet(isPresented: $isConnecting) { ConnectView(invite: $noInvite) }
+            .asks($question)
             .confirmDelete($deleting) { store.deleteEntry($0.id) }
             .alert("Couldn’t Submit", isPresented: Binding { submitError != nil } set: { if !$0 { submitError = nil } }) {
                 Button("OK") {}
@@ -169,6 +171,14 @@ struct TimeScreen: View {
         }
     }
 
+    private func start(_ detail: TimeEntryDetail) {
+        if TimerDay(store.selectedDate).canHoldTimer {
+            toggle(detail)
+        } else {
+            question = TimerQuestion(store.selectedDate, start: { _ in try? store.startToday(detail) })
+        }
+    }
+
     private func toggle(_ detail: TimeEntryDetail) {
         withAnimation(reduceMotion ? nil : .default) { store.toggleTimer(for: detail) }
     }
@@ -182,7 +192,7 @@ struct TimeScreen: View {
             .buttonStyle(.plain)
         } else {
             rowContent(detail) {
-                TimerButton(isRunning: false, size: 40) { toggle(detail) }
+                TimerButton(isRunning: false, size: 40) { start(detail) }
             }
             .onTapGesture { sheet = .edit(detail) }
             .swipeActions {

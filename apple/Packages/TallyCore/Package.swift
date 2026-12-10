@@ -24,6 +24,7 @@ let package = Package(
         ),
         .target(
             name: "TallyUI",
+            dependencies: ["TallyCore"],
             resources: [.process("Resources")]
         ),
         .testTarget(

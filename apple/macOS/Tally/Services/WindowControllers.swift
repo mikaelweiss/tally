@@ -7,7 +7,10 @@ import TallyUI
 /// Tally is in the Dock only while one of its windows is open.
 @MainActor
 enum DockPresence {
+    static let willShowWindow = Notification.Name("TallyWillShowWindow")
+
     static func show(_ window: NSWindow) {
+        NotificationCenter.default.post(name: willShowWindow, object: nil)
         NSApp.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -29,6 +32,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private let navigation = MainNavigation()
 
     var isVisible: Bool { window != nil }
+
+    /// Opens New Entry on the selected day.
+    func showNewEntry() {
+        show(.time)
+        navigation.isAddingEntry = true
+    }
 
     func show(_ tab: MainTab? = nil) {
         if let tab { navigation.tab = tab }

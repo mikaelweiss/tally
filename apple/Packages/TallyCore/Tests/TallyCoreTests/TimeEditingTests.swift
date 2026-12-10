@@ -192,3 +192,15 @@ func percentagesRefuseAnythingElse(text: String) {
     edit.entryDate = "2026-12-07"
     #expect(throws: TallyUserError.self) { try s.repo.updateEntry(workspace: s.ws, entryID: later.id, edit: edit) }
 }
+
+@Test func timeAddedToTomorrowStaysThere() throws {
+    let s = try Studio()
+    let now = try #require(DateFormatting.parseISO("2026-12-09T18:00:00Z"))
+    let entry = try s.repo.createEntry(workspace: s.ws, projectID: s.project.id, taskID: s.task.id, entryDate: "2026-12-10", notes: "", initialMinutes: 90, now: now)
+    let saved = try s.entry(entry.id)
+    #expect(saved.entry.entryDate == "2026-12-10")
+    #expect(saved.totalMinutes(asOf: now) == 90)
+    #expect(saved.runningSegment == nil)
+    let start = try #require(saved.segments.first.flatMap { DateFormatting.parseISO($0.startedAt) })
+    #expect(DateFormatting.ymd(start) == "2026-12-10")
+}

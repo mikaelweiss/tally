@@ -96,7 +96,7 @@ extension FormSheet where Leading == EmptyView {
 }
 
 struct NewEntrySheet: View {
-    enum Mode { case timer, past }
+    enum Mode { case timer, finished }
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -107,6 +107,7 @@ struct NewEntrySheet: View {
     @State private var isBillable = true
     @State private var date = Date()
     @State private var duration = ""
+    @State private var question: TimerQuestion?
     @State private var errorMessage: String?
 
     private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
@@ -115,9 +116,9 @@ struct NewEntrySheet: View {
         FormSheet(
             title: "New Entry", action: mode == .timer ? "Start Timer" : "Add Entry",
             isReady: !projectID.isEmpty && !taskID.isEmpty && (mode == .timer || minutes != nil),
-            errorMessage: errorMessage, perform: save,
+            errorMessage: errorMessage, perform: mode == .timer ? startTimer : { save(on: date) },
             above: store.projects.isEmpty || store.tasks.isEmpty ? nil : AnyView(
-                ChoiceBar(title: "Type", selection: $mode, choices: [(.timer, "Start Timer"), (.past, "Add Past Time")])
+                ChoiceBar(title: "Type", selection: $mode, choices: [(.timer, "Start Timer"), (.finished, "Add Time")])
             )
         ) {
             FormSection {
@@ -128,8 +129,8 @@ struct NewEntrySheet: View {
                     TaskPicker(selection: $taskID)
                     TextField("Notes", text: $notes, prompt: Text("Optional"))
                     Toggle("Billable", isOn: $isBillable)
-                    if mode == .past {
-                        DateField(title: "Date", date: $date, latest: Date())
+                    if mode == .finished {
+                        DateField(title: "Date", date: $date)
                         TextField("Duration", text: $duration, prompt: Text(verbatim: "1:30"))
                             .monospacedDigit()
                     }
@@ -141,15 +142,23 @@ struct NewEntrySheet: View {
             projectID = recent?.entry.projectID ?? store.projects.first?.id ?? ""
             taskID = recent?.entry.taskID ?? store.tasks.first?.id ?? ""
             if !Calendar.current.isDateInToday(store.selectedDate) {
-                mode = .past
-                date = min(store.selectedDate, Date())
+                mode = .finished
+                date = store.selectedDate
             }
         }
+        .asks($question)
     }
 
-    private func save() {
+    private func startTimer() {
+        question = TimerQuestion(store.selectedDate, start: save) {
+            date = store.selectedDate
+            mode = .finished
+        }
+        if question == nil { save(on: Date()) }
+    }
+
+    private func save(on day: Date) {
         do {
-            let day = mode == .timer ? Date() : date
             store.selectDate(day)
             try store.createEntry(
                 projectID: projectID, taskID: taskID, notes: notes, date: day,
