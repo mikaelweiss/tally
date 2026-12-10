@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Tally Updates</title>
+    <link>https://tally.weisssolutions.org/</link>
+    <description>Tally macOS update feed.</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.1.0</title>
+      <pubDate>Thu, 10 Dec 2026 08:10:57 +0000</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <enclosure
+        url="https://github.com/mikaelweiss/tally/releases/download/macos-v0.1.0/Tally.dmg"
+        sparkle:edSignature="FNE4PnAOTOOqXzs5AlaiFIBX9ZNTLy6c0Qqs+UeiwMxV6R9LVfZChdcI3Bco1u0M2VBlfYksTBvWyjFxoFgLBw==" length="28380995"
+        type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
