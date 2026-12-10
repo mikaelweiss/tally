@@ -6,9 +6,15 @@ import WebKit
 
 struct InvoicesView: View {
     @Environment(AppStore.self) private var store
-    @State private var path: [DetailRoute] = []
+    @Binding var path: [DetailRoute]
+    @Binding var clientID: String
     @State private var selection: Invoice.ID?
-    @State private var clientID = ""
+    @State private var voiding: Invoice?
+    @State private var changes = ChangeRunner()
+
+    private var newTitle: LocalizedStringKey {
+        store.currentWorkspace.flatMap(InvoiceDraft.saved) == nil ? "New Invoice" : "Continue Invoice"
+    }
 
     private var invoices: [Invoice] {
         store.invoices.filter { clientID.isEmpty || $0.clientID == clientID }
@@ -26,7 +32,8 @@ struct InvoicesView: View {
             Group {
                 if store.invoices.isEmpty {
                     EmptyMessage("No invoices yet", message: "Tally turns your billable time into an invoice you can send.") {
-                        PrimaryButton("New Invoice") { path = [.newInvoice] }
+                        PrimaryButton(newTitle) { path = [.newInvoice] }
+                            .tallyButtons()
                             .disabled(store.clients.isEmpty)
                     }
                 } else {
@@ -43,16 +50,21 @@ struct InvoicesView: View {
                         ForEach(store.clients) { Text($0.name).tag($0.id) }
                     }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Invoice", systemImage: "plus") { path = [.newInvoice] }
-                        .help("New Invoice")
-                        .disabled(store.clients.isEmpty)
+                if !store.invoices.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        PrimaryButton(newTitle) { path = [.newInvoice] }
+                            .disabled(store.clients.isEmpty)
+                    }
                 }
             }
             .navigationDestination(for: DetailRoute.self) { route in
                 switch route {
                 case .newInvoice:
-                    NewInvoiceView { path = store.invoices.first.map { [.invoice($0.id)] } ?? [] }
+                    NewInvoiceView {
+                        path = store.invoices.first.map { [.invoice($0.id)] } ?? []
+                    } onDiscard: {
+                        path = []
+                    }
                 case .invoice(let id):
                     if let invoice = store.invoices.first(where: { $0.id == id }) {
                         InvoiceDetailView(invoice: invoice)
@@ -64,29 +76,41 @@ struct InvoicesView: View {
     }
 
     private var table: some View {
-        StripedList(items: invoices, selection: $selection) {
-            Text("Number").frame(width: 92, alignment: .leading)
-            Text("Client").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Issued").frame(width: 70, alignment: .leading)
-            Text("Due").frame(width: 70, alignment: .leading)
-            Text("Status").frame(width: 80, alignment: .leading)
-            Text("Amount").frame(width: 110, alignment: .trailing)
-        } row: { invoice in
-            Text(invoice.invoiceNumber).fontWeight(.semibold).frame(width: 92, alignment: .leading)
-            Text(store.clientName(invoice.clientID)).frame(maxWidth: .infinity, alignment: .leading)
-            Text(DateFormatting.short(invoice.issueDate)).foregroundStyle(Color.tallySecondary).frame(width: 70, alignment: .leading)
-            Text(DateFormatting.short(invoice.dueDate)).foregroundStyle(Color.tallySecondary).frame(width: 70, alignment: .leading)
-            InvoiceStatusLabel(status: invoice.status).frame(width: 80, alignment: .leading)
-            Text(DateFormatting.formatCurrency(cents: invoice.totalCents, currency: invoice.currency))
-                .fontWeight(.medium)
-                .monospacedDigit()
-                .foregroundStyle(invoice.status == .void ? Color.tallyTertiary : .tallyText)
-                .frame(width: 110, alignment: .trailing)
-        }
+        DataTable("invoices", items: invoices, selection: $selection, columns: [
+            DataColumn("number", "Number", width: 100, sortedBy: \.invoiceNumber) { Text($0.invoiceNumber).fontWeight(.semibold) },
+            DataColumn("client", "Client", sortedBy: { store.clientName($0.clientID) }) { Text(store.clientName($0.clientID)) },
+            DataColumn("issued", "Issued", width: 76, sortedBy: \.issueDate) { Text(DateFormatting.short($0.issueDate)).foregroundStyle(Color.tallySecondary) },
+            DataColumn("due", "Due", width: 76, sortedBy: \.dueDate) { Text(DateFormatting.short($0.dueDate)).foregroundStyle(Color.tallySecondary) },
+            DataColumn("status", "Status", width: 84, sortedBy: \.status.rawValue) { InvoiceStatusLabel(status: $0.status) },
+            DataColumn("amount", "Amount", width: 116, alignment: .trailing, sortedBy: \.totalCents) { invoice in
+                Text(DateFormatting.formatCurrency(cents: invoice.totalCents, currency: invoice.currency))
+                    .fontWeight(.medium)
+                    .monospacedDigit()
+                    .foregroundStyle(invoice.status == .void ? Color.tallyTertiary : .tallyText)
+            },
+        ])
         .contextMenu(forSelectionType: Invoice.ID.self) { ids in
-            if let id = ids.first { Button("Open") { path = [.invoice(id)] } }
+            if let invoice = store.invoices.first(where: { ids.contains($0.id) }) {
+                Button("Open") { path = [.invoice(invoice.id)] }
+                if invoice.status != .void {
+                    Divider()
+                    Button("Void…", role: .destructive) { voiding = invoice }
+                }
+            }
         } primaryAction: { ids in
             if let id = ids.first { path = [.invoice(id)] }
+        }
+        .confirmVoid($voiding) { invoice in changes.run(store, { try await $0.voidInvoice(invoice.id) }) }
+        .changeErrors(changes)
+    }
+}
+
+extension View {
+    fileprivate func confirmVoid(_ invoice: Binding<Invoice?>, perform: @escaping (Invoice) -> Void) -> some View {
+        confirmationDialog("Void \(invoice.wrappedValue?.invoiceNumber ?? "")?", isPresented: Binding { invoice.wrappedValue != nil } set: { if !$0 { invoice.wrappedValue = nil } }, presenting: invoice.wrappedValue) { invoice in
+            Button("Void Invoice", role: .destructive) { perform(invoice) }
+        } message: { _ in
+            Text("You can bill its time again, but you can’t undo this.")
         }
     }
 }
@@ -128,7 +152,7 @@ struct InvoiceDetailView: View {
     @Environment(AppStore.self) private var store
     let invoice: Invoice
     @State private var changes = ChangeRunner()
-    @State private var isConfirmingVoid = false
+    @State private var voiding: Invoice?
     private let exporter = PDFExporter()
 
     private var html: String {
@@ -142,19 +166,20 @@ struct InvoiceDetailView: View {
             InvoicePaper(html: html)
             VStack(alignment: .leading, spacing: 14) {
                 Form {
-                    LabeledContent("Status") { InvoiceStatusLabel(status: invoice.status) }
-                    LabeledContent("Issued", value: DateFormatting.long(invoice.issueDate))
-                    LabeledContent("Due", value: DateFormatting.long(invoice.dueDate))
+                    FormSection {
+                        LabeledContent("Status") { InvoiceStatusLabel(status: invoice.status) }
+                        LabeledContent("Issued", value: DateFormatting.long(invoice.issueDate))
+                        LabeledContent("Due", value: DateFormatting.long(invoice.dueDate))
+                    }
                 }
-                .formStyle(.grouped)
+                .tallyForm()
                 .scrollDisabled(true)
-                .scrollContentBackground(.hidden)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, -20)
                 .padding(.vertical, -18)
                 actions
             }
-            .frame(width: 236)
+            .frame(width: 256)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 8)
@@ -163,10 +188,17 @@ struct InvoiceDetailView: View {
         .navigationTitle(invoice.invoiceNumber)
         .navigationSubtitle(store.clientName(invoice.clientID))
         .changeErrors(changes)
-        .confirmationDialog("Void \(invoice.invoiceNumber)?", isPresented: $isConfirmingVoid) {
-            Button("Void Invoice", role: .destructive) { changes.run(store, { try await $0.voidInvoice(invoice.id) }) }
-        } message: {
-            Text("You can bill its time again, but you can’t undo this.")
+        .confirmVoid($voiding) { invoice in changes.run(store, { try await $0.voidInvoice(invoice.id) }) }
+        .toolbar {
+            if invoice.status != .void {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Void…", role: .destructive) { voiding = invoice }
+                    }
+                    .menuIndicator(.hidden)
+                    .disabled(changes.isWorking)
+                }
+            }
         }
     }
 
@@ -180,18 +212,8 @@ struct InvoiceDetailView: View {
             }
             wide("Open in Mail") { export(toMail: true) }
             wide("Save PDF") { export(toMail: false) }
-            if invoice.status != .void {
-                Button(role: .destructive) { isConfirmingVoid = true } label: {
-                    Text("Void Invoice").foregroundStyle(Color.tallyDanger).frame(maxWidth: .infinity)
-                }
-                Text("Voiding an invoice lets you bill its time again.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color.tallySecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4)
-            }
         }
-        .controlSize(.large)
+        .tallyButtons()
         .disabled(changes.isWorking)
     }
 
@@ -236,24 +258,19 @@ struct InvoiceDetailView: View {
 struct NewInvoiceView: View {
     @Environment(AppStore.self) private var store
     let onCreate: () -> Void
-    @State private var clientID = ""
-    @State private var from = Date()
-    @State private var to = Date()
-    @State private var grouping = GroupingMode.task
-    @State private var rounding = RoundingMode.none
-    @State private var tax = ""
-    @State private var includeNotes = false
-    @State private var message = ""
+    let onDiscard: () -> Void
+    @State private var draft = InvoiceDraft(client: nil)
+    @State private var isConfirmingDiscard = false
     @State private var changes = ChangeRunner()
 
     private var options: InvoiceOptions {
         let today = Date()
         return InvoiceOptions(
-            clientID: clientID, fromDate: DateFormatting.ymd(min(from, to)), toDate: DateFormatting.ymd(max(from, to)),
+            clientID: draft.clientID, fromDate: DateFormatting.ymd(min(draft.from, draft.to)), toDate: DateFormatting.ymd(max(draft.from, draft.to)),
             issueDate: DateFormatting.ymd(today),
             dueDate: DateFormatting.ymd(Calendar.current.date(byAdding: .day, value: 30, to: today) ?? today),
-            grouping: grouping, rounding: rounding, includeNotes: includeNotes,
-            taxPercentBps: Int64(((Double(tax.filter { $0.isNumber || $0 == "." }) ?? 0) * 100).rounded()), notes: message
+            grouping: draft.grouping, rounding: draft.rounding, includeNotes: draft.includeNotes,
+            taxPercentBps: draft.taxBps ?? 0, notes: draft.message
         )
     }
 
@@ -261,68 +278,95 @@ struct NewInvoiceView: View {
         store.currentWorkspace.flatMap { try? store.repo.previewInvoice(workspace: $0, options: options) }
     }
 
+    /// Saves each change, but only what someone changed. The starting values aren't a draft.
+    private var edited: Binding<InvoiceDraft> {
+        Binding { draft } set: { new in
+            guard new != draft else { return }
+            var new = new
+            if new.clientID != draft.clientID, let client = store.client(new.clientID) { new.rounding = client.defaultRounding }
+            draft = new
+            if let workspace = store.currentWorkspace { new.save(for: workspace) }
+        }
+    }
+
     var body: some View {
         let preview = preview
         HStack(alignment: .top, spacing: 8) {
             Form {
-                Section {
-                    Picker("Client", selection: $clientID) {
+                FormSection {
+                    Picker("Client", selection: edited.clientID) {
                         ForEach(store.clients) { Text($0.name).tag($0.id) }
                     }
-                    DatePicker("From", selection: $from, displayedComponents: .date)
-                    DatePicker("To", selection: $to, displayedComponents: .date)
+                    DateField(title: "From", date: edited.from)
+                    DateField(title: "To", date: edited.to)
                 }
-                Section {
-                    Picker("Group by", selection: $grouping) {
+                FormSection {
+                    Picker("Group by", selection: edited.grouping) {
                         ForEach(GroupingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                    Picker("Rounding", selection: $rounding) {
+                    Picker("Rounding", selection: edited.rounding) {
                         ForEach(RoundingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                    TextField("Tax", text: $tax, prompt: Text("0%"))
-                    Toggle("Show notes", isOn: $includeNotes)
+                    NumberField(title: String(localized: "Tax"), kind: .percent, value: edited.taxBps)
+                    Toggle("Show notes", isOn: edited.includeNotes)
                 }
-                Section {
-                    TextField("Message", text: $message, prompt: Text("Message to client"), axis: .vertical)
+                FormSection {
+                    TextField("Message", text: edited.message, prompt: Text("Message to client"), axis: .vertical)
                         .labelsHidden()
                         .multilineTextAlignment(.leading)
                 }
             }
             .tallyForm()
-            .frame(width: 320)
+            .frame(width: 330)
             Group {
-                if let preview, !preview.entryIDs.isEmpty, let client = store.client(clientID), let ws = store.currentWorkspace {
+                if let preview, !preview.entryIDs.isEmpty, let client = store.client(draft.clientID), let ws = store.currentWorkspace {
                     InvoicePaper(html: ExportRenderer.renderInvoiceHTML(invoice: preview.invoice, lines: preview.lines, client: client, business: ws.businessProfile))
                 } else {
                     EmptyMessage("Nothing to invoice", message: "This client has no billable time in these dates that hasn’t been invoiced.")
                 }
             }
-            .padding(.trailing, 24)
+            .padding(.trailing, 26)
             .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.tallyBackground)
         .navigationTitle("New Invoice")
-        .navigationSubtitle(preview.map { $0.entryIDs.isEmpty ? "" : "\(TimeMath.formatHM(minutes: $0.minutes)) from \($0.entryIDs.count) entries" } ?? "")
+        .navigationSubtitle(preview.map { $0.entryIDs.isEmpty ? "" : "\(TimeMath.formatHM(minutes: $0.minutes)) from \($0.entryIDs.count) \($0.entryIDs.count == 1 ? "entry" : "entries")" } ?? "")
         .toolbar {
+            ToolbarItem {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Discard…", role: .destructive) { isConfirmingDiscard = true }
+                }
+                .menuIndicator(.hidden)
+            }
             ToolbarItem(placement: .primaryAction) {
                 PrimaryButton("Create Invoice") {
                     let options = options
-                    changes.run(store, { try await $0.createInvoice(options) }, then: onCreate)
+                    changes.run(store, { try await $0.createInvoice(options) }) {
+                        forget()
+                        onCreate()
+                    }
                 }
                 .disabled(changes.isWorking || preview?.entryIDs.isEmpty ?? true)
             }
         }
         .changeErrors(changes)
+        .confirmationDialog("Discard this invoice?", isPresented: $isConfirmingDiscard) {
+            Button("Discard", role: .destructive) {
+                forget()
+                onDiscard()
+            }
+        } message: {
+            Text("What you filled in will be lost. Your time isn’t affected.")
+        }
         .onAppear {
-            guard clientID.isEmpty else { return }
-            clientID = store.clients.first?.id ?? ""
-            let calendar = Calendar.current
-            from = calendar.date(byAdding: .month, value: -1, to: calendar.dateInterval(of: .month, for: Date())?.start ?? Date()) ?? Date()
+            let saved = store.currentWorkspace.flatMap(InvoiceDraft.saved)
+            draft = saved.flatMap { store.client($0.clientID) == nil ? nil : $0 } ?? InvoiceDraft(client: store.clients.first)
         }
-        .onChange(of: clientID) { _, id in
-            if let client = store.client(id) { rounding = client.defaultRounding }
-        }
+    }
+
+    private func forget() {
+        if let workspace = store.currentWorkspace { InvoiceDraft.discard(for: workspace) }
     }
 }
 

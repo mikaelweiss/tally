@@ -3,55 +3,103 @@ import SwiftUI
 import TallyCore
 import TallyUI
 
+/// Opens to the last pane used. Every pane is the same size, so the window never changes shape.
 struct SettingsView: View {
-    enum Tab { case general, business, workspaces, about }
+    static let size = CGSize(width: 600, height: 500)
+
+    enum Pane: String, CaseIterable, Identifiable {
+        case general, business, workspaces
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .general: String(localized: "General")
+            case .business: String(localized: "Business")
+            case .workspaces: String(localized: "Workspaces")
+            }
+        }
+    }
 
     @Environment(AppStore.self) private var store
     let updater: SPUUpdater?
-    @State private var tab = Tab.general
-    @State private var changes = ChangeRunner()
+    @AppStorage("settingsPane") private var saved = Pane.general
+
+    private var panes: [Pane] { Pane.allCases.filter { $0 != .business || (store.isAdmin && store.currentWorkspace != nil) } }
+    private var pane: Pane { panes.contains(saved) ? saved : .general }
 
     var body: some View {
-        Form {
-            if let workspace = store.currentWorkspace {
-                switch tab {
-                case .general: general(workspace)
-                case .business: business(workspace)
-                case .workspaces: workspaces
-                case .about: about
-                }
+        Group {
+            switch pane {
+            case .general: GeneralSettings(updater: updater)
+            case .business: BusinessSettings()
+            case .workspaces: WorkspaceSettings()
             }
         }
-        .tallyForm()
-        .frame(maxWidth: 660)
-        .frame(maxWidth: .infinity)
-        .navigationTitle("Settings")
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(Color.tallyBackground.ignoresSafeArea())
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Section", selection: $tab) {
-                    if store.isAdmin {
-                        Text("General").tag(Tab.general)
-                        Text("Business").tag(Tab.business)
-                    }
-                    Text("Workspaces").tag(Tab.workspaces)
-                    Text("About").tag(Tab.about)
+            ToolbarItem(placement: .principal) {
+                Picker("Pane", selection: Binding { pane } set: { saved = $0 }) {
+                    ForEach(panes) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
         }
-        .changeErrors(changes)
-        .onAppear { if !store.isAdmin { tab = .workspaces } }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+}
+
+private struct SettingsPane<Content: View>: View {
+    let changes: ChangeRunner
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Form { content }
+            .tallyForm()
+            .scrollBounceBehavior(.basedOnSize)
+            .foregroundStyle(Color.tallyText)
+            .changeErrors(changes)
+    }
+}
+
+extension ChangeRunner {
+    fileprivate func save(_ workspace: Workspace, in store: AppStore, _ edit: (inout Workspace) -> Void) {
+        var new = workspace
+        edit(&new)
+        run(store, { [new] in try await $0.save(settings: new) })
+    }
+}
+
+struct GeneralSettings: View {
+    @Environment(AppStore.self) private var store
+    let updater: SPUUpdater?
+    @State private var changes = ChangeRunner()
+
+    var body: some View {
+        SettingsPane(changes: changes) {
+            if let workspace = store.currentWorkspace, store.isAdmin {
+                timer(workspace)
+            }
+            if let updater {
+                FormSection("Updates") {
+                    Toggle("Update automatically", isOn: Binding { updater.automaticallyDownloadsUpdates } set: { on in
+                        updater.automaticallyChecksForUpdates = on || updater.automaticallyChecksForUpdates
+                        updater.automaticallyDownloadsUpdates = on
+                    })
+                }
+            }
+        }
     }
 
     private func save(_ workspace: Workspace, _ edit: (inout Workspace) -> Void) {
-        var new = workspace
-        edit(&new)
-        changes.run(store, { try await $0.save(settings: new) })
+        changes.save(workspace, in: store, edit)
     }
 
     @ViewBuilder
-    private func general(_ workspace: Workspace) -> some View {
-        Section("Timer") {
+    private func timer(_ workspace: Workspace) -> some View {
+        FormSection("Timer") {
             Picker("Week starts on", selection: Binding { workspace.weekStartDay } set: { day in save(workspace) { $0.weekStartDay = day } }) {
                 Text("Sunday").tag(0)
                 Text("Monday").tag(1)
@@ -63,20 +111,35 @@ struct SettingsView: View {
             }
         }
         if store.isShared {
-            Section {
+            FormSection("Team", note: "People submit their week, and an admin approves it. Approved time is locked.") {
                 Toggle("Approve weekly timesheets", isOn: Binding { workspace.approvalsEnabled } set: { on in save(workspace) { $0.approvalsEnabled = on } })
-            } header: {
-                Text("Team")
-            } footer: {
-                Text("People submit their week, and an admin approves it. Approved time is locked.").foregroundStyle(Color.tallySecondary)
+            }
+        }
+    }
+}
+
+struct BusinessSettings: View {
+    @Environment(AppStore.self) private var store
+    @State private var changes = ChangeRunner()
+
+    var body: some View {
+        SettingsPane(changes: changes) {
+            if let workspace = store.currentWorkspace, store.isAdmin {
+                fields(workspace)
+            } else {
+                Text("Only admins can change these.")
             }
         }
     }
 
+    private func save(_ workspace: Workspace, _ edit: (inout Workspace) -> Void) {
+        changes.save(workspace, in: store, edit)
+    }
+
     @ViewBuilder
-    private func business(_ workspace: Workspace) -> some View {
+    private func fields(_ workspace: Workspace) -> some View {
         let profile = workspace.businessProfile
-        Section("On your invoices") {
+        FormSection("On your invoices") {
             SavingField(title: "Business name", value: profile.companyName) { text in
                 guard !text.isEmpty else { return }
                 save(workspace) {
@@ -88,7 +151,7 @@ struct SettingsView: View {
             SavingField(title: "Address", value: profile.address, prompt: "Optional") { text in save(workspace) { $0.businessProfile.address = text } }
             SavingField(title: "Tax ID", value: profile.taxID, prompt: "Optional") { text in save(workspace) { $0.businessProfile.taxID = text } }
         }
-        Section("Invoice defaults") {
+        FormSection("Invoice defaults") {
             CurrencyPicker(selection: Binding { workspace.defaultCurrency } set: { code in save(workspace) { $0.defaultCurrency = code } })
             SavingField(title: "Number prefix", value: workspace.invoicePrefix) { text in save(workspace) { $0.invoicePrefix = text } }
             SavingField(title: "Next number", value: String(format: "%04d", workspace.nextInvoiceNumber)) { text in
@@ -96,31 +159,47 @@ struct SettingsView: View {
             }
         }
     }
+}
 
-    private var workspaces: some View {
-        Section {
-            ForEach(store.workspaces) { workspace in
-                LabeledContent {
-                    if workspace.connectionMode == .local {
-                        Button("Move…") { SetupWindowController.shared.show(purpose: .move(workspace)) }
-                    } else if workspace.id == store.currentWorkspace?.id {
-                        Text(store.isOffline ? "Offline" : store.isSyncing ? "Syncing" : "Synced")
+struct WorkspaceSettings: View {
+    @Environment(AppStore.self) private var store
+    @State private var changes = ChangeRunner()
+
+    var body: some View {
+        SettingsPane(changes: changes) {
+            FormSection {
+                ForEach(store.workspaces) { workspace in
+                    LabeledContent {
+                        if workspace.connectionMode == .local {
+                            Menu("More", systemImage: "ellipsis") { moveButton(workspace) }
+                                .labelStyle(.iconOnly)
+                                .menuIndicator(.hidden)
+                                .buttonStyle(.borderless)
+                                .fixedSize()
+                        } else if workspace.id == store.currentWorkspace?.id {
+                            Text(store.isOffline ? "Offline" : store.isSyncing ? "Syncing" : "Synced")
+                        }
+                    } label: {
+                        Text(workspace.name)
+                        Text(place(workspace)).foregroundStyle(Color.tallySecondary)
                     }
-                } label: {
-                    Text(workspace.name)
-                    Text(place(workspace))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        if workspace.connectionMode == .local { moveButton(workspace) }
+                    }
                 }
             }
-        } header: {
-            HStack {
-                Text("Workspaces")
-                Spacer()
-                Button("Add Workspace", systemImage: "plus") { SetupWindowController.shared.show() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Add Workspace")
+            Section {} footer: {
+                Button("Add Workspace…") { SetupWindowController.shared.show() }
+                    .tallyButtons()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+    }
+
+    private func moveButton(_ workspace: Workspace) -> some View {
+        Button("Move…") { SetupWindowController.shared.show(purpose: .move(workspace)) }
     }
 
     private func place(_ workspace: Workspace) -> String {
@@ -128,58 +207,6 @@ struct SettingsView: View {
         case .local: String(localized: "On this Mac")
         case .cloud: String(localized: "Tally Cloud")
         case .selfHosted: workspace.serverURL.flatMap { URL(string: $0)?.host() } ?? String(localized: "Your server")
-        }
-    }
-
-    @ViewBuilder
-    private var about: some View {
-        Section {
-            VStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 104, height: 104)
-                    .accessibilityHidden(true)
-                VStack(spacing: 3) {
-                    Text("Tally").font(.system(size: 22, weight: .bold))
-                    Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                        .foregroundStyle(Color.tallySecondary)
-                }
-                Button("Check for Updates…") { updater?.checkForUpdates() }
-                    .disabled(updater == nil)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .listRowBackground(Color.clear)
-        }
-        Section {
-            if let updater {
-                Toggle("Update automatically", isOn: Binding { updater.automaticallyDownloadsUpdates } set: { on in
-                    updater.automaticallyChecksForUpdates = on || updater.automaticallyChecksForUpdates
-                    updater.automaticallyDownloadsUpdates = on
-                })
-            }
-            ExternalLink(title: "Website", url: TallyCloud.url)
-            ExternalLink(title: "Source code", url: URL(string: "https://github.com/mikaelweiss/tally")!)
-        }
-    }
-}
-
-/// A row that opens a web page.
-private struct ExternalLink: View {
-    let title: LocalizedStringKey
-    let url: URL
-
-    var body: some View {
-        Link(destination: url) {
-            HStack {
-                Text(title).foregroundStyle(Color.tallyText)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .fontWeight(.medium)
-                    .foregroundStyle(Color.tallySecondary)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
         }
     }
 }

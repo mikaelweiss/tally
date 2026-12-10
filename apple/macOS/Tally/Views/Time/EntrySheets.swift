@@ -58,8 +58,7 @@ struct FormSheet<Fields: View, Leading: View>: View {
                     .padding(.bottom, -4)
             }
             Form { fields }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+                .tallyForm()
                 .fixedSize(horizontal: false, vertical: true)
             if let errorMessage {
                 Text(errorMessage)
@@ -77,7 +76,7 @@ struct FormSheet<Fields: View, Leading: View>: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isReady || isWorking)
             }
-            .controlSize(.large)
+            .tallyButtons()
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
         }
@@ -121,17 +120,19 @@ struct NewEntrySheet: View {
                 ChoiceBar(title: "Type", selection: $mode, choices: [(.timer, "Start Timer"), (.past, "Add Past Time")])
             )
         ) {
-            if store.projects.isEmpty || store.tasks.isEmpty {
-                Text(store.isAdmin ? "Add a client and project first, in Projects." : "Ask an admin to add you to a project.")
-            } else {
-                ProjectPicker(selection: $projectID)
-                TaskPicker(selection: $taskID)
-                TextField("Notes", text: $notes, prompt: Text("Optional"))
-                Toggle("Billable", isOn: $isBillable)
-                if mode == .past {
-                    DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
-                    TextField("Duration", text: $duration, prompt: Text("1:30"))
-                        .monospacedDigit()
+            FormSection {
+                if store.projects.isEmpty || store.tasks.isEmpty {
+                    Text(store.isAdmin ? "Add a client and project first, in Projects." : "Ask an admin to add you to a project.")
+                } else {
+                    ProjectPicker(selection: $projectID)
+                    TaskPicker(selection: $taskID)
+                    TextField("Notes", text: $notes, prompt: Text("Optional"))
+                    Toggle("Billable", isOn: $isBillable)
+                    if mode == .past {
+                        DateField(title: "Date", date: $date, latest: Date())
+                        TextField("Duration", text: $duration, prompt: Text(verbatim: "1:30"))
+                            .monospacedDigit()
+                    }
                 }
             }
         }
@@ -180,14 +181,14 @@ struct EditEntrySheet: View {
 
     var body: some View {
         FormSheet(title: "Edit Entry", action: "Save", errorMessage: errorMessage, perform: save) {
-            Section {
+            FormSection {
                 ProjectPicker(selection: $edit.projectID)
                 TaskPicker(selection: $edit.taskID)
                 TextField("Notes", text: $edit.notes, prompt: Text("Optional"))
                 Toggle("Billable", isOn: Binding { !edit.nonBillable } set: { edit.nonBillable = !$0 })
-                DatePicker("Date", selection: day, displayedComponents: .date)
+                DateField(title: "Date", date: day)
             }
-            Section {
+            FormSection("Time") {
                 ForEach($edit.spans) { $span in
                     SpanRow(span: $span, now: store.now) {
                         edit.spans.removeAll { $0.id == span.id }
@@ -196,15 +197,11 @@ struct EditEntrySheet: View {
                 LabeledContent("Total") {
                     Text(TimeMath.formatHM(minutes: total)).fontWeight(.semibold).monospacedDigit().foregroundStyle(Color.tallyText)
                 }
-            } header: {
-                HStack {
-                    Text("Time")
-                    Spacer()
-                    Button("Add Time", systemImage: "plus", action: addSpan)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Add Time")
-                }
+            } accessory: {
+                Button("Add Time", systemImage: "plus", action: addSpan)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Add Time")
             }
         } leading: {
             Button("Delete…", role: .destructive) { deleting = detail }
@@ -255,10 +252,10 @@ private struct SpanRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            DatePicker("Start", selection: $span.start, displayedComponents: .hourAndMinute)
+            TimeField(title: "Start", time: $span.start)
             Text("to").foregroundStyle(Color.tallySecondary)
             if let end = span.end {
-                DatePicker("End", selection: Binding { end } set: { span.end = $0 }, displayedComponents: .hourAndMinute)
+                TimeField(title: "End", time: Binding { end } set: { span.end = $0 })
             } else {
                 Text("now")
             }

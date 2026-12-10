@@ -59,7 +59,7 @@ struct SetupView: View {
                     Text("Join a Team").frame(width: 190)
                 }
             }
-            .controlSize(.large)
+            .tallyButtons()
         }
         .frame(maxHeight: .infinity)
         .padding(.bottom, 28)
@@ -68,21 +68,19 @@ struct SetupView: View {
     private var place: some View {
         page(model.purpose == .newWorkspace ? "Where should Tally keep your time?" : "Where should this workspace move?",
              model.purpose == .newWorkspace ? "You can move it later." : "All your time, projects, and invoices move with it.") {
-            Picker("Place", selection: $model.place) {
+            FormSection {
                 ForEach(model.places, id: \.self) { option in
-                    placeRow(option).tag(option)
+                    ChoiceRow(isSelected: option == model.place) { model.place = option } label: { placeLabel(option) }
                 }
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
         }
     }
 
-    private func placeRow(_ option: SetupModel.Place) -> some View {
+    private func placeLabel(_ option: SetupModel.Place) -> some View {
         let (symbol, title, detail): (String, LocalizedStringKey, LocalizedStringKey) = switch option {
         case .thisMac: ("laptopcomputer", "On This Mac", "Just for you. No account needed.")
         case .cloud: ("cloud", "Tally Cloud", "Free. Syncs with your iPhone and your team.")
-        case .server: ("server.rack", "Your Own Server", "Tally sets it up for you. Syncs with your iPhone and your team.")
+        case .server: ("server.rack", "Your Own Server", "Tally sets it up. Syncs with your iPhone and your team.")
         }
         return HStack(spacing: 12) {
             Image(systemName: symbol)
@@ -93,37 +91,40 @@ struct SetupView: View {
                 Text(detail).foregroundStyle(Color.tallySecondary)
             }
         }
-        .padding(.vertical, 8)
-        .padding(.leading, 4)
+        .frame(minHeight: 44)
     }
 
     private var cloudEmail: some View {
         page("Sign in to Tally Cloud", "We’ll email you a code. There’s no password to remember.") {
-            #if DEBUG
-            TextField("Server", text: $model.cloudAddress)
-            #endif
-            TextField("Email", text: $model.email, prompt: Text("name@example.com"))
-                .textContentType(.emailAddress)
-                .focused($focused)
+            FormSection {
+                #if DEBUG
+                TextField("Server", text: $model.cloudAddress)
+                #endif
+                TextField("Email", text: $model.email, prompt: Text(verbatim: "name@example.com"))
+                    .textContentType(.emailAddress)
+                    .focused($focused)
+            }
         }
     }
 
     private var cloudCode: some View {
         page("Check your email", "Enter the 6-digit code we sent to \(model.email).") {
-            TextField("Code", text: $model.code, prompt: Text("6 digits"))
-                .textContentType(.oneTimeCode)
-                .monospacedDigit()
-                .focused($focused)
-                .onChange(of: model.code) { _, new in
-                    let digits = String(new.filter(\.isNumber).prefix(6))
-                    if digits != new {
-                        model.code = digits
-                    } else if digits.count == 6 {
-                        model.signIn()
-                    } else if !digits.isEmpty {
-                        model.errorMessage = nil
+            FormSection {
+                TextField("Code", text: $model.code, prompt: Text("6 digits"))
+                    .textContentType(.oneTimeCode)
+                    .monospacedDigit()
+                    .focused($focused)
+                    .onChange(of: model.code) { _, new in
+                        let digits = String(new.filter(\.isNumber).prefix(6))
+                        if digits != new {
+                            model.code = digits
+                        } else if digits.count == 6 {
+                            model.signIn()
+                        } else if !digits.isEmpty {
+                            model.errorMessage = nil
+                        }
                     }
-                }
+            }
         } below: {
             HStack(spacing: 4) {
                 Text("Didn’t get it?").foregroundStyle(Color.tallySecondary)
@@ -142,22 +143,20 @@ struct SetupView: View {
                 : (model.discovery.hosts.isEmpty ? "Enter the address of a Mac or Linux computer you can sign in to." : "Tally found these computers on your network."),
              isLong: true) {
             if model.rejectedHost == nil {
-                if !model.discovery.hosts.isEmpty {
-                    Picker("Server", selection: $model.selectedHost) {
+                FormSection {
+                    if !model.discovery.hosts.isEmpty {
                         ForEach(model.discovery.hosts) { host in
-                            LabeledContent(host.name) { Text(host.source.rawValue) }.tag(Optional(host.id))
+                            hostRow(host.name, detail: host.source.rawValue, id: host.id)
                         }
-                        Text("Other").tag(DiscoveredHost.ID?.none)
+                        hostRow(String(localized: "Other"), detail: String(localized: "Enter an address"), id: nil)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                }
-                if model.selectedHost == nil {
-                    TextField("Address", text: $model.otherAddress, prompt: Text("server.local"))
-                        .focused($focused)
+                    if model.selectedHost == nil {
+                        TextField("Address", text: $model.otherAddress, prompt: Text(verbatim: "server.local"))
+                            .focused($focused)
+                    }
                 }
             }
-            Section(model.hostName.isEmpty ? "Sign in" : "Sign in to \(model.hostName)") {
+            FormSection(model.hostName.isEmpty ? "Sign in" : "Sign in to \(model.hostName)") {
                 TextField("User name", text: $model.userName)
                 if !model.discovery.sshKeys.isEmpty {
                     Picker("SSH key", selection: $model.keyPath) {
@@ -165,6 +164,14 @@ struct SetupView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func hostRow(_ name: String, detail: String, id: DiscoveredHost.ID?) -> some View {
+        ChoiceRow(isSelected: model.selectedHost == id) { model.selectedHost = id } label: {
+            Text(name)
+            Spacer()
+            Text(detail).foregroundStyle(Color.tallySecondary)
         }
     }
 
@@ -208,26 +215,32 @@ struct SetupView: View {
 
     private var aboutYou: some View {
         page("About you", "Your business name appears on your invoices. You can change it later in Settings.") {
-            TextField("Your name", text: $model.yourName)
-            TextField("Business name", text: $model.businessName, prompt: Text("Required"))
-                .focused($focused)
+            FormSection {
+                TextField("Your name", text: $model.yourName)
+                TextField("Business name", text: $model.businessName, prompt: Text("Required"))
+                    .focused($focused)
+            }
         }
     }
 
     private var firstProject: some View {
         page("What are you working on?", "Add your first project, or skip this and do it later.") {
-            TextField("Client", text: $model.clientName)
-                .focused($focused)
-            TextField("Project", text: $model.projectName)
-            TextField("Hourly rate", text: $model.hourlyRate, prompt: Text("$0.00"))
+            FormSection {
+                TextField("Client", text: $model.clientName)
+                    .focused($focused)
+                TextField("Project", text: $model.projectName)
+                NumberField(title: "Hourly rate", kind: .money(currency: "USD"), value: $model.hourlyRateCents)
+            }
         }
     }
 
     private var join: some View {
         page("Join a team", "Paste the invite link you were sent.") {
-            TextField("Invite link", text: $model.inviteText, prompt: Text("tally://join"))
-                .focused($focused)
-            TextField("Your name", text: $model.yourName)
+            FormSection {
+                TextField("Invite link", text: $model.inviteText, prompt: Text(verbatim: "tally://join"))
+                    .focused($focused)
+                TextField("Your name", text: $model.yourName)
+            }
         }
     }
 
@@ -241,8 +254,7 @@ struct SetupView: View {
                 .padding(.horizontal, 56)
                 .padding(.top, 10)
             Form { fields() }
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+                .tallyForm()
                 .fixedSize(horizontal: false, vertical: !isLong)
                 .padding(.horizontal, 36)
             VStack(alignment: .leading, spacing: 10) {
@@ -289,7 +301,7 @@ struct SetupView: View {
                     .disabled(!action.isReady || model.isWorking)
             }
         }
-        .controlSize(.large)
+        .tallyButtons()
         .disabled(model.isWorking)
         .padding(.horizontal, 24)
         .padding(.bottom, 22)

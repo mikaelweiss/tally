@@ -23,13 +23,20 @@ struct ReportsView: View {
 
     enum Tab { case projects, people, entries }
 
+    struct Options {
+        var span = Span.thisMonth
+        var customFrom = Date()
+        var customTo = Date()
+        var clientID = ""
+        var tab = Tab.projects
+    }
+
     @Environment(AppStore.self) private var store
-    @State private var span = Span.thisMonth
-    @State private var customFrom = Date()
-    @State private var customTo = Date()
-    @State private var clientID = ""
-    @State private var tab = Tab.projects
+    @Binding var options: Options
     @State private var selectedEntry: TimeEntryDetail.ID?
+
+    private var showsPeople: Bool { store.isAdmin && store.isShared }
+    private var tab: Tab { options.tab == .people && !showsPeople ? .projects : options.tab }
 
     private var dates: (from: Date, to: Date) {
         let calendar = Calendar.current
@@ -39,13 +46,13 @@ struct ReportsView: View {
             let found = calendar.dateInterval(of: unit, for: date) ?? DateInterval(start: date, duration: 0)
             return (found.start, calendar.date(byAdding: .day, value: -1, to: found.end) ?? found.end)
         }
-        return switch span {
+        return switch options.span {
         case .thisWeek: (week, calendar.date(byAdding: .day, value: 6, to: week) ?? week)
         case .lastWeek: (calendar.date(byAdding: .day, value: -7, to: week) ?? week, calendar.date(byAdding: .day, value: -1, to: week) ?? week)
         case .thisMonth: interval(.month, now)
         case .lastMonth: interval(.month, calendar.date(byAdding: .month, value: -1, to: now) ?? now)
         case .thisYear: interval(.year, now)
-        case .custom: (min(customFrom, customTo), max(customFrom, customTo))
+        case .custom: (min(options.customFrom, options.customTo), max(options.customFrom, options.customTo))
         }
     }
 
@@ -55,7 +62,7 @@ struct ReportsView: View {
             workspaceID: ws.id,
             fromDate: DateFormatting.ymd(dates.from),
             toDate: DateFormatting.ymd(dates.to),
-            clientID: clientID.isEmpty ? nil : clientID,
+            clientID: options.clientID.isEmpty ? nil : options.clientID,
             memberID: store.isAdmin ? nil : ws.currentMemberID,
             asOf: store.now
         )
@@ -64,52 +71,54 @@ struct ReportsView: View {
     var body: some View {
         let report = report
         VStack(alignment: .leading, spacing: 0) {
-            if span == .custom {
-                HStack {
-                    DatePicker("From", selection: $customFrom, displayedComponents: .date)
-                    DatePicker("To", selection: $customTo, displayedComponents: .date)
+            if options.span == .custom {
+                HStack(spacing: 16) {
+                    DateField(title: "From", date: $options.customFrom)
+                    DateField(title: "To", date: $options.customTo)
                 }
                 .fixedSize()
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 26)
                 .padding(.bottom, 14)
             }
             if let report, !report.entries.isEmpty {
                 summary(report)
-                Picker("View", selection: $tab) {
-                    Text("Projects").tag(Tab.projects)
-                    if store.isAdmin, store.isShared { Text("People").tag(Tab.people) }
-                    Text("Entries").tag(Tab.entries)
+                Group {
+                    switch tab {
+                    case .projects: ShareTable(name: "reportProjects", heading: "Project", lines: report.byProject(asOf: store.now))
+                    case .people: ShareTable(name: "reportPeople", heading: "Person", lines: report.byPerson(asOf: store.now))
+                    case .entries: entries(report)
+                    }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                switch tab {
-                case .projects: ShareList(heading: "Project", lines: report.byProject(asOf: store.now))
-                case .people: ShareList(heading: "Person", lines: report.byPerson(asOf: store.now))
-                case .entries: entries(report)
-                }
+                .id([DateFormatting.ymd(dates.from), DateFormatting.ymd(dates.to), options.clientID])
             } else {
                 EmptyMessage("No time in this range", message: "Try a longer range or a different client.") {
-                    if span != .thisMonth || !clientID.isEmpty {
+                    if options.span != .thisMonth || !options.clientID.isEmpty {
                         Button("Show This Month") {
-                            span = .thisMonth
-                            clientID = ""
+                            options.span = .thisMonth
+                            options.clientID = ""
                         }
+                        .tallyButtons()
                     }
                 }
             }
         }
         .navigationTitle("Reports")
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: Binding { tab } set: { options.tab = $0 }) {
+                    Text("Projects").tag(Tab.projects)
+                    if showsPeople { Text("People").tag(Tab.people) }
+                    Text("Entries").tag(Tab.entries)
+                }
+                .pickerStyle(.segmented)
+            }
             ToolbarItem {
-                Picker("Range", selection: $span) {
+                Picker("Range", selection: $options.span) {
                     ForEach(Span.allCases) { Text($0.title).tag($0) }
                 }
             }
             ToolbarItem {
-                Picker("Client", selection: $clientID) {
+                Picker("Client", selection: $options.clientID) {
                     Text("All Clients").tag("")
                     ForEach(store.clients) { Text($0.name).tag($0.id) }
                 }
@@ -135,8 +144,8 @@ struct ReportsView: View {
                 stat("Profit", money(report.profitCents))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.horizontal, 26)
+        .padding(.top, 6)
         .padding(.bottom, 20)
     }
 
@@ -146,7 +155,7 @@ struct ReportsView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.tallySecondary)
             Text(value)
-                .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                .font(.system(size: 18, weight: .semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
@@ -159,23 +168,22 @@ struct ReportsView: View {
     }
 
     private func entries(_ report: ReportSummary) -> some View {
-        StripedList(items: report.entries, selection: $selectedEntry) {
-            Text("Date").frame(width: 60, alignment: .leading)
-            Text("Project").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Task").frame(width: 110, alignment: .leading)
-            Text("Person").frame(width: 120, alignment: .leading)
-            Text("Hours").frame(width: 60, alignment: .trailing)
-        } row: { detail in
-            Text(DateFormatting.short(detail.entry.entryDate)).foregroundStyle(Color.tallySecondary).frame(width: 60, alignment: .leading)
-            HStack(spacing: 7) {
-                Text(detail.projectName).fontWeight(.semibold)
-                Text(detail.clientName).foregroundStyle(Color.tallySecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(detail.taskName).frame(width: 110, alignment: .leading)
-            Text(detail.memberName).frame(width: 120, alignment: .leading)
-            Text(TimeMath.formatHM(minutes: detail.totalMinutes(asOf: store.now))).fontWeight(.medium).monospacedDigit().frame(width: 60, alignment: .trailing)
-        }
+        DataTable("reportEntries", items: report.entries, selection: $selectedEntry, columns: [
+            DataColumn("date", "Date", width: 72, sortedBy: \.entry.entryDate) {
+                Text(DateFormatting.short($0.entry.entryDate)).foregroundStyle(Color.tallySecondary)
+            },
+            DataColumn("project", "Project", sortedBy: \.projectName) { detail in
+                HStack(spacing: 7) {
+                    Text(detail.projectName).fontWeight(.semibold)
+                    Text(detail.clientName).foregroundStyle(Color.tallySecondary)
+                }
+            },
+            DataColumn("task", "Task", width: 120, sortedBy: \.taskName) { Text($0.taskName) },
+            DataColumn("person", "Person", width: 130, sortedBy: \.memberName) { Text($0.memberName) },
+            DataColumn("hours", "Hours", width: 68, alignment: .trailing, sortedBy: { $0.totalMinutes(asOf: store.now) }) {
+                Text(TimeMath.formatHM(minutes: $0.totalMinutes(asOf: store.now))).fontWeight(.medium).monospacedDigit()
+            },
+        ])
     }
 
     private func export(_ report: ReportSummary) {
@@ -192,48 +200,60 @@ struct ReportsView: View {
     }
 }
 
-private struct ShareList: View {
+private struct ShareTable: View {
     @Environment(AppStore.self) private var store
-    let heading: String
+    let name: String
+    let heading: LocalizedStringKey
     let lines: [ReportLine]
+    @State private var selection: ReportLine.ID?
 
     var body: some View {
-        let longest = max(1, lines.map(\.minutes).max() ?? 1)
-        ListHeading(heading) {
-            Text("Hours").frame(width: 76, alignment: .trailing).padding(.trailing, store.isAdmin ? 6 : 0)
-            if store.isAdmin { Text("Amount").frame(width: 110, alignment: .trailing) }
-        }
-        List(lines) { line in
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(line.title).font(.system(size: 14, weight: .semibold))
-                    if !line.subtitle.isEmpty {
-                        Text(line.subtitle).font(.system(size: 12)).foregroundStyle(Color.tallySecondary)
+        let total = max(1, lines.reduce(0) { $0 + $1.minutes })
+        DataTable(name, items: lines, selection: $selection, rows: .tall, columns: [
+            DataColumn("title", heading, sortedBy: \.title) { line in
+                HStack(spacing: 24) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(line.title).font(.system(size: 14, weight: .semibold))
+                        if !line.subtitle.isEmpty {
+                            Text(line.subtitle).font(.system(size: 12)).foregroundStyle(Color.tallySecondary)
+                        }
                     }
+                    .frame(width: 180, alignment: .leading)
+                    if lines.count > 1 {
+                        ShareBar(fraction: Double(line.minutes) / Double(total))
+                    }
+                    Spacer(minLength: 0)
                 }
-                .lineLimit(1)
-                .frame(width: 190, alignment: .leading)
+            },
+            DataColumn("hours", "Hours", width: 76, alignment: .trailing, sortedBy: \.minutes) {
+                Text(TimeMath.formatHM(minutes: $0.minutes)).fontWeight(.medium).monospacedDigit()
+            },
+        ] + (store.isAdmin ? [
+            DataColumn("amount", "Amount", width: 110, alignment: .trailing, sortedBy: \.amountCents) { line in
+                Text(line.isBillable ? DateFormatting.formatCurrency(cents: line.amountCents, currency: store.currency) : String(localized: "Not billable"))
+                    .monospacedDigit()
+                    .foregroundStyle(line.isBillable ? Color.tallyText : .tallySecondary)
+            },
+        ] : []))
+    }
+}
+
+/// How much of the whole something is.
+private struct ShareBar: View {
+    let fraction: Double
+
+    var body: some View {
+        Capsule()
+            .fill(Color.tallyFill)
+            .overlay(alignment: .leading) {
                 GeometryReader { space in
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(line.isBillable ? Color.tallyButton : .tallySeparator)
-                        .frame(width: max(8, space.size.width * CGFloat(line.minutes) / CGFloat(longest)), height: 12)
-                        .frame(maxHeight: .infinity)
-                }
-                .accessibilityHidden(true)
-                Text(TimeMath.formatHM(minutes: line.minutes))
-                    .fontWeight(.medium)
-                    .frame(width: 76, alignment: .trailing)
-                if store.isAdmin {
-                    Text(line.isBillable ? DateFormatting.formatCurrency(cents: line.amountCents, currency: store.currency) : String(localized: "Not billable"))
-                        .foregroundStyle(line.isBillable ? Color.tallyText : .tallySecondary)
-                        .frame(width: 110, alignment: .trailing)
+                    Capsule()
+                        .fill(Color.tallyTertiary)
+                        .frame(width: max(6, space.size.width * fraction))
                 }
             }
-            .monospacedDigit()
-            .frame(height: 44)
-            .accessibilityElement(children: .combine)
-        }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
+            .frame(maxWidth: 320)
+            .frame(height: 6)
+            .accessibilityHidden(true)
     }
 }

@@ -44,7 +44,9 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
                 else gap.style.height = `${space}px`;
                 el.before(gap);
               }
-              return Math.max(document.body.scrollHeight, page);
+              const pages = Math.ceil(Math.max(document.body.scrollHeight, page) / page);
+              document.documentElement.style.height = `${pages * page}px`;
+              return pages * page;
             })()
             """) as? Double ?? page.height
         let result = PDFDocument()

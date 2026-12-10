@@ -8,9 +8,10 @@ struct TeamView: View {
     enum Tab { case people, approvals }
 
     @Environment(AppStore.self) private var store
-    @State private var tab = Tab.people
-    @State private var selection: WorkspaceMember.ID?
-    @State private var path: [DetailRoute] = []
+    @Binding var tab: Tab
+    @Binding var selection: WorkspaceMember.ID?
+    @Binding var path: [DetailRoute]
+    @State private var removing: WorkspaceMember?
     @State private var isInviting = false
     @State private var changes = ChangeRunner()
 
@@ -20,6 +21,7 @@ struct TeamView: View {
                 EmptyMessage("Work with a team", message: "This workspace is only on this Mac. Move it to Tally Cloud or your own server to invite people and use your iPhone.") {
                     if let workspace = store.currentWorkspace {
                         PrimaryButton("Move Workspace") { SetupWindowController.shared.show(purpose: .move(workspace)) }
+                            .tallyButtons()
                     }
                 }
                 .navigationTitle("Team")
@@ -43,16 +45,21 @@ struct TeamView: View {
                     .background(Color.tallyBackground)
                     .navigationTitle("Team")
                     .toolbar {
-                        ToolbarItem {
+                        ToolbarItem(placement: .principal) {
                             Picker("View", selection: $tab) {
                                 Text("People").tag(Tab.people)
                                 Text("Approvals").tag(Tab.approvals)
                             }
                             .pickerStyle(.segmented)
                         }
+                        if tab == .people, let member = selection.flatMap(store.member), !isYou(member) {
+                            ToolbarItem {
+                                Menu("More", systemImage: "ellipsis") { accessButton(member) }
+                                    .menuIndicator(.hidden)
+                            }
+                        }
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Invite", systemImage: "person.badge.plus") { isInviting = true }
-                                .help("Invite")
+                            PrimaryButton("Invite") { isInviting = true }
                                 .disabled(store.isOffline)
                         }
                     }
@@ -66,7 +73,29 @@ struct TeamView: View {
         }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .changeErrors(changes)
+        .confirmationDialog("Remove \(removing?.displayName ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { member in
+            Button("Remove", role: .destructive) { setActive(member, false) }
+        } message: { _ in
+            Text("They’ll lose access right away. Their time stays in your reports.")
+        }
         .onAppear { selection = selection ?? store.members.first?.id }
+    }
+
+    private func isYou(_ member: WorkspaceMember) -> Bool { member.id == store.currentWorkspace?.currentMemberID }
+
+    @ViewBuilder
+    private func accessButton(_ member: WorkspaceMember) -> some View {
+        if member.active {
+            Button("Remove…", role: .destructive) { removing = member }
+        } else {
+            Button("Restore") { setActive(member, true) }
+        }
+    }
+
+    private func setActive(_ member: WorkspaceMember, _ isActive: Bool) {
+        var new = member
+        new.active = isActive
+        changes.run(store, { [new] in try await $0.save(new) })
     }
 
     private var people: some View {
@@ -80,35 +109,46 @@ struct TeamView: View {
                         .foregroundStyle(Color.tallySecondary)
                 }
             }
-            .padding(.vertical, 5)
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .contentShape(Rectangle())
+            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+            .contextMenu {
+                if !isYou(member) { accessButton(member) }
+            }
             .listRowSeparator(.hidden)
             .quietSelection(member.id == selection)
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
         .quietSelections()
-        .rowHeight(50)
-        .frame(width: 236)
+        .rowHeight(56)
+        .fadeBottom()
+        .frame(width: 248)
     }
 
     @ViewBuilder
     private var approvals: some View {
         if store.currentWorkspace?.approvalsEnabled != true {
-            EmptyMessage("Approvals are off", message: "Turn on weekly timesheet approval in Settings to review your team’s time.")
+            EmptyMessage("Approvals are off", message: "Turn on weekly timesheet approval in Settings to review your team’s time.") {
+                Button("Open Settings") { SettingsWindowController.shared.show() }
+                    .tallyButtons()
+            }
         } else if store.weeksToApprove.isEmpty, store.approvedWeeks.isEmpty {
             EmptyMessage("You’re all caught up", message: "Submitted weeks appear here for you to approve.")
         } else {
             List {
                 if !store.weeksToApprove.isEmpty {
-                    Section("Waiting for approval") { ForEach(store.weeksToApprove) { row($0, action: "Review") } }
+                    ListSection("Waiting for approval") { ForEach(store.weeksToApprove) { row($0, action: "Review") } }
                 }
                 if !store.approvedWeeks.isEmpty {
-                    Section("Approved") { ForEach(store.approvedWeeks) { row($0, action: "View") } }
+                    ListSection("Approved") { ForEach(store.approvedWeeks) { row($0, action: "View") } }
                 }
             }
             .listStyle(.inset)
             .rowHeight(64)
             .scrollContentBackground(.hidden)
+            .fadeBottom()
         }
     }
 
@@ -125,8 +165,11 @@ struct TeamView: View {
             Text(TimeMath.formatHM(minutes: store.minutes(in: week)))
                 .font(.system(size: 16, weight: .semibold).monospacedDigit())
             Button(action) { path = [.week(week.id)] }
+                .tallyButtons()
         }
-        .padding(.vertical, 10)
+        .padding(.horizontal, 2)
+        .frame(height: 63)
+        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
     }
 }
 
@@ -149,7 +192,6 @@ private struct MemberDetail: View {
     let member: WorkspaceMember
     let changes: ChangeRunner
     @State private var isAddingRate = false
-    @State private var isConfirmingRemoval = false
 
     private var isYou: Bool { member.id == store.currentWorkspace?.currentMemberID }
 
@@ -168,28 +210,12 @@ private struct MemberDetail: View {
         let rates = rates
         let projectIDs = Set(store.projectMembers.filter { $0.memberID == member.id }.map(\.projectID))
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(member.displayName)
-                        .font(.system(size: 22, weight: .bold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text([member.email, "\(store.monthHours { $0.entry.memberID == member.id }) this month"].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.tallySecondary)
-                }
-                Spacer()
-                if !isYou {
-                    if member.active {
-                        Button("Remove…", role: .destructive) { isConfirmingRemoval = true }
-                    } else {
-                        Button("Restore") { save { $0.active = true } }
-                    }
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 4)
+            DetailHeader(
+                title: member.displayName,
+                subtitle: [member.email, "\(store.monthHours { $0.entry.memberID == member.id }) this month"].filter { !$0.isEmpty }.joined(separator: " · ")
+            )
             Form {
-                Section {
+                FormSection(note: "Members see only their own time and the projects they’re on. They never see rates or invoices.") {
                     SavingField(title: "Name", value: member.displayName) { text in
                         if !text.isEmpty { save { $0.displayName = text } }
                     }
@@ -199,31 +225,23 @@ private struct MemberDetail: View {
                     }
                     .disabled(isYou)
                     SavingMoneyField(title: "Billable rate", cents: member.defaultBillableRateCents, currency: store.currency) { cents in save { $0.defaultBillableRateCents = cents } }
-                } footer: {
-                    Text("Members see only their own time and the projects they’re on. They never see rates or invoices.").foregroundStyle(Color.tallySecondary)
                 }
-                Section {
+                FormSection("Cost", note: "What you pay for an hour of their time. Reports use it to work out your profit.") {
                     if rates.isEmpty {
                         SavingMoneyField(title: "Cost rate", cents: 0, currency: store.currency) { saveCost($0, from: MemberCostRate.always) }
                     }
                     ForEach(Array(rates.enumerated()), id: \.element.id) { index, rate in
                         SavingMoneyField(title: period(index, in: rates), cents: rate.rateCents, currency: store.currency) { saveCost($0, from: rate.effectiveFrom) }
                     }
-                } header: {
-                    HStack {
-                        Text("Cost")
-                        Spacer()
-                        if !rates.isEmpty {
-                            Button("Add Cost Rate", systemImage: "plus") { isAddingRate = true }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                                .help("Add a rate that starts on another date")
-                        }
+                } accessory: {
+                    if !rates.isEmpty {
+                        Button("Add Cost Rate", systemImage: "plus") { isAddingRate = true }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("Add a rate that starts on another date")
                     }
-                } footer: {
-                    Text("What you pay for an hour of their time. Reports use it to work out your profit.").foregroundStyle(Color.tallySecondary)
                 }
-                Section("Projects") {
+                FormSection("Projects") {
                     if member.role == .admin {
                         Text("Admins can track time on every project.").foregroundStyle(Color.tallySecondary)
                     } else if projectIDs.isEmpty {
@@ -236,13 +254,9 @@ private struct MemberDetail: View {
                 }
             }
             .tallyForm()
+            .fadeBottom()
         }
         .sheet(isPresented: $isAddingRate) { NewCostRateSheet(member: member) }
-        .confirmationDialog("Remove \(member.displayName)?", isPresented: $isConfirmingRemoval) {
-            Button("Remove", role: .destructive) { save { $0.active = false } }
-        } message: {
-            Text("They’ll lose access right away. Their time stays in your reports.")
-        }
     }
 
     private func saveCost(_ cents: Int64, from date: String) {
@@ -264,18 +278,20 @@ private struct NewCostRateSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let member: WorkspaceMember
-    @State private var rate = ""
+    @State private var rate: Int64?
     @State private var start = Date()
     @State private var changes = ChangeRunner()
 
     var body: some View {
-        FormSheet(title: "New Cost Rate", action: "Add Rate", isReady: Money.cents(rate) != nil, isWorking: changes.isWorking, errorMessage: changes.errorMessage) {
-            let cents = Money.cents(rate) ?? 0
+        FormSheet(title: "New Cost Rate", action: "Add Rate", isReady: rate != nil, isWorking: changes.isWorking, errorMessage: changes.errorMessage) {
+            let cents = rate ?? 0
             let date = DateFormatting.ymd(start)
             changes.run(store, { try await $0.addCostRate(memberID: member.id, cents: cents, from: date) }) { dismiss() }
         } fields: {
-            TextField("Hourly cost", text: $rate, prompt: Text("$0.00")).monospacedDigit()
-            DatePicker("Starting", selection: $start, displayedComponents: .date)
+            FormSection {
+                NumberField(title: "Hourly cost", kind: .money(currency: store.currency), value: $rate)
+                DateField(title: "Starting", date: $start)
+            }
         }
     }
 }
@@ -337,7 +353,7 @@ struct InviteSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .controlSize(.large)
+        .tallyButtons()
         .padding(24)
         .frame(width: 420)
         .background(Color.tallyBackground)
@@ -396,13 +412,13 @@ struct ReviewWeekView: View {
                             .foregroundStyle(minutes > 0 ? Color.tallyText : .tallyTertiary)
                         HourMarks(minutes: minutes).foregroundStyle(Color.tallyText)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
             ListHeading(rows.count == 1 ? "1 project" : "\(rows.count) projects") {
                 Text(TimeMath.formatHM(minutes: rows.reduce(0) { $0 + $1.total })).foregroundStyle(Color.tallyText)
             }
@@ -414,7 +430,9 @@ struct ReviewWeekView: View {
                     Spacer()
                     Text(TimeMath.formatHM(minutes: row.total)).font(.system(size: 16, weight: .medium).monospacedDigit())
                 }
-                .padding(.vertical, 12)
+                .padding(.horizontal, 2)
+                .frame(height: 43)
+                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
@@ -435,8 +453,9 @@ struct ReviewWeekView: View {
                     }
                 }
             }
+            .tallyButtons()
             .disabled(changes.isWorking || store.isOffline)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 26)
             .frame(height: 56)
         }
         .background(Color.tallyBackground)

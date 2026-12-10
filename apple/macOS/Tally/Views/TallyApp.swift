@@ -44,7 +44,14 @@ struct TallyApp: App {
             userDriverDelegate: nil
         )
         self.updaterController = controller
-        MainWindowController.shared.configure(updater: controller.updater)
+        SettingsWindowController.shared.configure(updater: controller.updater)
+    }
+
+    private func showAbout() {
+        let site = NSAttributedString(string: TallyCloud.url.host() ?? "", attributes: [
+            .link: TallyCloud.url, .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+        ])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: site])
     }
 
     var body: some Scene {
@@ -61,5 +68,19 @@ struct TallyApp: App {
             }
         }
         .menuBarExtraStyle(.window)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Tally", action: showAbout)
+                Button("Check for Updates…") { updaterController.updater.checkForUpdates() }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { SettingsWindowController.shared.show() }
+                    .keyboardShortcut(",")
+            }
+            CommandGroup(replacing: .help) {
+                Link("Tally Website", destination: TallyCloud.url)
+                Link("Source Code", destination: URL(string: "https://github.com/mikaelweiss/tally")!)
+            }
+        }
     }
 }

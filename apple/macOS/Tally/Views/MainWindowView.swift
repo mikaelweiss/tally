@@ -1,10 +1,9 @@
-import Sparkle
 import SwiftUI
 import TallyCore
 import TallyUI
 
 enum MainTab: String, Hashable, CaseIterable, Identifiable {
-    case time, reports, invoices, projects, team, settings
+    case time, reports, invoices, projects, team
 
     var id: Self { self }
 
@@ -15,7 +14,6 @@ enum MainTab: String, Hashable, CaseIterable, Identifiable {
         case .invoices: "Invoices"
         case .projects: "Projects"
         case .team: "Team"
-        case .settings: "Settings"
         }
     }
 
@@ -26,28 +24,21 @@ enum MainTab: String, Hashable, CaseIterable, Identifiable {
         case .invoices: .invoices
         case .projects: .projects
         case .team: .team
-        case .settings: .settings
         }
     }
 
     var isAdminOnly: Bool {
         switch self {
         case .invoices, .projects, .team: true
-        case .time, .reports, .settings: false
+        case .time, .reports: false
         }
     }
 }
 
-@MainActor
-@Observable
-final class MainNavigation {
-    var tab = MainTab.time
-}
-
 struct MainWindowView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var navigation: MainNavigation
-    let updater: SPUUpdater?
 
     private var tabs: [MainTab] {
         MainTab.allCases.filter { !$0.isAdminOnly || store.isAdmin }
@@ -79,11 +70,19 @@ struct MainWindowView: View {
             .scrollContentBackground(.hidden)
             .quietSelections()
             .background(Color.tallySidebar)
-            .safeAreaInset(edge: .top, spacing: 4) { workspaceMenu }
-            .safeAreaInset(edge: .bottom) {
-                if let timer = store.activeTimer, selection.wrappedValue != .time {
-                    RunningTimerCard(timer: timer)
+            .rowHeight(32)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    if let timer = store.activeTimer, selection.wrappedValue != .time {
+                        RunningTimerCard(timer: timer) { stop(timer) }
+                            .transition(.opacity)
+                    }
+                    HStack(spacing: 4) {
+                        workspaceMenu
+                        settingsButton
+                    }
                 }
+                .padding(10)
             }
             .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 260)
         } detail: {
@@ -94,18 +93,30 @@ struct MainWindowView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .foregroundStyle(Color.tallyText)
         .frame(minWidth: 860, minHeight: 500)
+        .onChange(of: store.currentWorkspace?.id) { navigation.leaveWorkspace() }
+    }
+
+    private func stop(_ timer: TimeEntryDetail) {
+        withAnimation(reduceMotion ? nil : .default) {
+            store.toggleTimer(for: timer)
+            navigation.show(timer, in: store)
+        }
     }
 
     @ViewBuilder
     private var detail: some View {
         switch selection.wrappedValue ?? .time {
-        case .time: TimeView()
-        case .reports: ReportsView()
-        case .invoices: InvoicesView()
-        case .projects: ProjectsView()
-        case .team: TeamView()
-        case .settings: SettingsView(updater: updater)
+        case .time: TimeView(navigation: navigation)
+        case .reports: ReportsView(options: $navigation.reports)
+        case .invoices: InvoicesView(path: path(\.invoicePath, in: .invoices), clientID: $navigation.invoiceClientID)
+        case .projects: ProjectsView(tab: $navigation.projectsTab, selection: $navigation.projectSelection)
+        case .team: TeamView(tab: $navigation.teamTab, selection: $navigation.selectedMember, path: path(\.teamPath, in: .team))
         }
+    }
+
+    /// A stack empties its path as it leaves the window, so only changes made while its section is open count.
+    private func path(_ key: ReferenceWritableKeyPath<MainNavigation, [DetailRoute]>, in tab: MainTab) -> Binding<[DetailRoute]> {
+        Binding { navigation[keyPath: key] } set: { if navigation.tab == tab { navigation[keyPath: key] = $0 } }
     }
 
     private func badge(for tab: MainTab) -> Int {
@@ -122,21 +133,33 @@ struct MainWindowView: View {
         } label: {
             HStack {
                 Text(store.currentWorkspace?.name ?? "Tally")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                Spacer()
+                Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Color.tallySecondary)
             }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 6)
         .accessibilityLabel("Workspace")
         .accessibilityValue(store.currentWorkspace?.name ?? "")
+    }
+
+    private var settingsButton: some View {
+        Button { SettingsWindowController.shared.show() } label: {
+            ChalkIcon(.settings)
+                .foregroundStyle(Color.tallySecondary)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Settings")
+        .accessibilityLabel("Settings")
     }
 }
 
@@ -168,6 +191,7 @@ struct WorkspaceMenuItems: View {
 private struct RunningTimerCard: View {
     @Environment(AppStore.self) private var store
     let timer: TimeEntryDetail
+    let onStop: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -181,13 +205,12 @@ private struct RunningTimerCard: View {
                     .font(.system(size: 22, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.tallyAccent)
                 Spacer()
-                TimerButton(isRunning: true) { store.toggleTimer(for: timer) }
+                TimerButton(isRunning: true, action: onStop)
             }
         }
         .lineLimit(1)
         .padding(.init(top: 11, leading: 12, bottom: 10, trailing: 10))
         .background(Color.tallyRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
-        .padding(10)
     }
 }

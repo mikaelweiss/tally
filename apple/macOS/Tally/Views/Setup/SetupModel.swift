@@ -43,7 +43,7 @@ final class SetupModel {
     var businessName = ""
     var clientName = ""
     var projectName = ""
-    var hourlyRate = ""
+    var hourlyRateCents: Int64?
     var inviteText = ""
 
     let discovery = HostDiscovery()
@@ -201,7 +201,7 @@ final class SetupModel {
         let business = businessName.trimmingCharacters(in: .whitespaces)
         let client = skippingProject ? "" : clientName.trimmingCharacters(in: .whitespaces)
         let project = projectName.trimmingCharacters(in: .whitespaces)
-        let rate = Money.cents(hourlyRate) ?? 0
+        let rate = hourlyRateCents ?? 0
         run {
             switch self.destination {
             case .thisMac:

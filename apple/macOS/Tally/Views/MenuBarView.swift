@@ -44,6 +44,7 @@ struct MenuBarView: View {
             Text("Set up Tally to start tracking")
                 .font(.system(size: 14, weight: .semibold))
             PrimaryButton("Set Up Tally") { SetupWindowController.shared.show() }
+                .tallyButtons()
         }
         .padding(.vertical, 28)
     }
@@ -53,6 +54,7 @@ struct MenuBarView: View {
             Menu {
                 WorkspaceMenuItems()
                 Divider()
+                Button("Settings…") { SettingsWindowController.shared.show() }
                 Button("Quit Tally") { NSApp.terminate(nil) }
             } label: {
                 HStack(spacing: 5) {
@@ -139,6 +141,7 @@ struct MenuBarView: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.tallySecondary)
                 PrimaryButton("New Entry") { isAdding = true }
+                    .tallyButtons()
                     .padding(.top, 8)
             }
             .padding(.top, 20)
@@ -246,7 +249,7 @@ private struct QuickEntryForm: View {
                 .padding(.top, 4)
             }
         }
-        .controlSize(.large)
+        .tallyButtons()
         .padding(.horizontal, 14)
         .padding(.bottom, 14)
         .onAppear {
@@ -314,7 +317,7 @@ struct IdlePromptView: View {
                         Text("Keep All Time").frame(maxWidth: .infinity)
                     }
                 }
-                .controlSize(.large)
+                .tallyButtons()
             }
             .padding(20)
             .frame(width: 348)

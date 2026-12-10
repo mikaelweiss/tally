@@ -4,31 +4,40 @@ import SwiftUI
 import TallyCore
 import TallyUI
 
+/// Tally is in the Dock only while one of its windows is open.
+@MainActor
+enum DockPresence {
+    static func show(_ window: NSWindow) {
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static func windowClosed() {
+        if !MainWindowController.shared.isVisible, !SetupWindowController.shared.isVisible, !SettingsWindowController.shared.isVisible {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+}
+
 /// Timbre-style standalone MainWindow controller:
 /// shows the app in the Dock & App Switcher while open, and hides back to `.accessory` when closed.
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
     static let shared = MainWindowController()
     private var window: NSWindow?
-    private var updater: SPUUpdater?
     private let navigation = MainNavigation()
 
-    var isVisible: Bool { window?.isVisible == true }
-
-    func configure(updater: SPUUpdater) {
-        self.updater = updater
-    }
+    var isVisible: Bool { window != nil }
 
     func show(_ tab: MainTab? = nil) {
         if let tab { navigation.tab = tab }
         if let existing = window {
-            NSApp.setActivationPolicy(.regular)
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            DockPresence.show(existing)
             return
         }
 
-        let root = MainWindowView(navigation: navigation, updater: updater)
+        let root = MainWindowView(navigation: navigation)
             .environment(AppStore.shared)
         let hosting = NSHostingView(rootView: root)
         hosting.sceneBridgingOptions = .all
@@ -51,16 +60,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         win.delegate = self
 
         self.window = win
-        NSApp.setActivationPolicy(.regular)
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        DockPresence.show(win)
     }
 
     func windowWillClose(_ notification: Notification) {
         window = nil
-        if !SetupWindowController.shared.isVisible {
-            NSApp.setActivationPolicy(.accessory)
-        }
+        DockPresence.windowClosed()
     }
 }
 
@@ -70,14 +75,12 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: SetupModel?
 
-    var isVisible: Bool { window?.isVisible == true }
+    var isVisible: Bool { window != nil }
 
     func show(purpose: SetupModel.Purpose = .newWorkspace, invite: InviteLink? = nil) {
         if let existing = window {
             if let invite { model?.open(invite) }
-            NSApp.setActivationPolicy(.regular)
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            DockPresence.show(existing)
             return
         }
 
@@ -101,17 +104,53 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
         self.model = model
         self.window = win
-        NSApp.setActivationPolicy(.regular)
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        DockPresence.show(win)
     }
 
     func windowWillClose(_ notification: Notification) {
         window = nil
         model = nil
-        if !MainWindowController.shared.isVisible {
-            NSApp.setActivationPolicy(.accessory)
+        DockPresence.windowClosed()
+    }
+}
+
+@MainActor
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    static let shared = SettingsWindowController()
+    private var window: NSWindow?
+    private var updater: SPUUpdater?
+
+    var isVisible: Bool { window != nil }
+
+    func configure(updater: SPUUpdater) {
+        self.updater = updater
+    }
+
+    func show() {
+        if let existing = window {
+            DockPresence.show(existing)
+            return
         }
+        let content = NSHostingController(rootView: SettingsView(updater: updater).environment(AppStore.shared))
+        content.sceneBridgingOptions = .toolbars
+        let win = NSWindow(contentViewController: content)
+        win.title = String(localized: "Settings")
+        win.titleVisibility = .hidden
+        win.styleMask = [.titled, .closable, .fullSizeContentView]
+        win.toolbarStyle = .unified
+        win.titlebarAppearsTransparent = true
+        win.backgroundColor = NSColor(Color.tallyBackground)
+        win.setContentSize(SettingsView.size)
+        win.center()
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        window = win
+        DockPresence.show(win)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window = nil
+        DockPresence.windowClosed()
     }
 }
 
