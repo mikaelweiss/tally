@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.1.1",
+      "date": "2026-12-10T08:33:47Z",
+      "changes": [
+        {
+          "type": "Fixed",
+          "description": "Rates typed with a decimal comma, such as 12,50, are read correctly."
+        }
+      ]
+    },
+    {
       "version": "0.1.0",
       "date": "2026-12-10T08:02:40Z",
       "changes": [
