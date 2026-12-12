@@ -1,5 +1,4 @@
 import AppKit
-import Sparkle
 import SwiftUI
 import TallyCore
 import TallyUI
@@ -127,20 +126,15 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
-    private var updater: SPUUpdater?
 
     var isVisible: Bool { window != nil }
-
-    func configure(updater: SPUUpdater) {
-        self.updater = updater
-    }
 
     func show() {
         if let existing = window {
             DockPresence.show(existing)
             return
         }
-        let content = NSHostingController(rootView: SettingsView(updater: updater).environment(AppStore.shared))
+        let content = NSHostingController(rootView: SettingsView().environment(AppStore.shared))
         content.sceneBridgingOptions = .toolbars
         let win = NSWindow(contentViewController: content)
         win.title = String(localized: "Settings")

@@ -16,7 +16,7 @@ Open-source native macOS and iOS time tracker inspired by classic Harvest — bu
 - `server/` — Go + SQLite (`modernc.org/sqlite`) API, `sync_seq` sync engine, SSE wake-up stream, auth, approvals, invoicing, and embedded download page.
 - `apple/project.yml`: One Xcode project for the Mac app, iPhone app, and widget. Run `xcodegen` in `apple/`, then open `Tally.xcodeproj`.
 - `apple/Packages/TallyCore/` — Shared Swift package (GRDB SQLite schema, offline outbox & sync engine, rate/cost/rounding/invoice/idle domain logic).
-- `apple/macOS/` — Native SwiftUI + AppKit menu bar app, Timbre-style standalone main window, idle detection, PDF/Mail invoicing, Sparkle updates, and SSH self-host installer.
+- `apple/macOS/` — Native SwiftUI + AppKit menu bar app, Timbre-style standalone main window, idle detection, PDF/Mail invoicing, SSH self-host installer, and two builds: the DMG with Sparkle updates and the sandboxed Mac App Store build.
 - `apple/iOS/` — Native SwiftUI companion app, WidgetKit Home Screen widget, and actionable forgotten-timer notifications.
 - `push-relay/` — Stateless Cloudflare Worker APNs relay for self-hosted servers.
 - `changelogs/` — Unified per-channel release notes compiled by `scripts/release.sh`.

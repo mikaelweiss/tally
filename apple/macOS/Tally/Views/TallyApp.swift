@@ -1,5 +1,4 @@
 import AppKit
-import Sparkle
 import SwiftUI
 import TallyCore
 import TallyUI
@@ -34,17 +33,11 @@ final class TallyAppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct TallyApp: App {
     @NSApplicationDelegateAdaptor(TallyAppDelegate.self) private var appDelegate
-    private let updaterController: SPUStandardUpdaterController
     private let store = AppStore.shared
 
     init() {
-        let controller = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: nil,
-            userDriverDelegate: nil
-        )
-        self.updaterController = controller
-        SettingsWindowController.shared.configure(updater: controller.updater)
+        // Scheduled update checks run only once the updater exists.
+        _ = AppUpdater.shared
     }
 
     private func showAbout() {
@@ -71,7 +64,9 @@ struct TallyApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Tally", action: showAbout)
-                Button("Check for Updates…") { updaterController.updater.checkForUpdates() }
+                if let updater = AppUpdater.shared {
+                    Button("Check for Updates…") { updater.checkForUpdates() }
+                }
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { SettingsWindowController.shared.show() }

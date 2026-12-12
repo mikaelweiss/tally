@@ -5,7 +5,8 @@
 - **Bundle ID:** `org.weisssolutions.tally` (widget: `org.weisssolutions.tally.widget`)
 - **Website:** `https://tally.weisssolutions.org`
 - **License:** MIT (Hosted Cloud is 100% free — no Stripe, billing, or paywalls)
-- **Distribution:** Direct Developer ID–signed, notarized macOS DMG + Sparkle EdDSA `appcast.xml` via GitHub Releases; iOS via the App Store and TestFlight. The Mac app is not on the App Store.
+- **Distribution:** The Mac app ships two ways from one codebase: a Developer ID–signed, notarized DMG + Sparkle EdDSA `appcast.xml` via GitHub Releases (`Tally` target), and a sandboxed Mac App Store build (`TallyAppStore` target, `MAC_APP_STORE` flag, no Sparkle, uploaded with `scripts/testflight-macos.sh`) on the same App Store listing as iOS. iOS ships via the App Store and TestFlight (`scripts/testflight-ios.sh`).
+- **Mac App Store sandbox:** Code the sandbox blocks (reading `~/.ssh`, Sparkle) stays behind `MAC_APP_STORE`. The App Store build reads only the SSH key the person picks, and its bundled servers ship gzip-compressed.
 
 ## Architecture Invariants
 - **Single-cursor sync (`sync_seq`):** Every workspace on the server increments one monotonic `sync_seq` inside the same SQLite write transaction as every mutation. Deletes are soft deletes (`deleted_at` + bumped `sync_seq`).

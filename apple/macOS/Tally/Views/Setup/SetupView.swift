@@ -159,11 +159,22 @@ struct SetupView: View {
             }
             FormSection(model.hostName.isEmpty ? "Sign in" : "Sign in to \(model.hostName)") {
                 TextField("User name", text: $model.userName)
+                #if MAC_APP_STORE
+                LabeledContent("SSH key") {
+                    HStack {
+                        if let key = model.keyFile {
+                            Text(key.lastPathComponent)
+                        }
+                        Button(model.keyFile == nil ? "Choose…" : "Change…", action: model.chooseKey)
+                    }
+                }
+                #else
                 if !model.discovery.sshKeys.isEmpty {
                     Picker("SSH key", selection: $model.keyPath) {
                         ForEach(model.discovery.sshKeys) { Text($0.name).tag($0.path) }
                     }
                 }
+                #endif
             }
         }
     }
@@ -324,7 +335,7 @@ struct SetupView: View {
         case .place: PrimaryAction(title: "Continue", isReady: true, perform: model.choosePlace)
         case .cloudEmail: PrimaryAction(title: "Send Code", isReady: model.email.contains("@"), perform: model.sendCode)
         case .cloudCode: PrimaryAction(title: "Sign In", isReady: model.code.count == 6, perform: model.signIn)
-        case .server: PrimaryAction(title: model.rejectedHost == nil ? "Install" : "Try Again", isReady: filled(model.host) && filled(model.userName), perform: model.install)
+        case .server: PrimaryAction(title: model.rejectedHost == nil ? "Install" : "Try Again", isReady: filled(model.host) && filled(model.userName) && model.hasSignInKey, perform: model.install)
         case .aboutYou: PrimaryAction(title: "Continue", isReady: filled(model.yourName) && filled(model.businessName), perform: { model.go(.firstProject) })
         case .firstProject: PrimaryAction(title: "Start Tracking", isReady: filled(model.clientName) && filled(model.projectName), perform: { model.finish(skippingProject: false) })
         case .join: PrimaryAction(title: "Join", isReady: filled(model.inviteText) && filled(model.yourName), perform: model.join)

@@ -6,7 +6,7 @@ struct SSHDeployConfig: Sendable {
     /// What people call this computer.
     let name: String
     let username: String
-    let keyPath: String?
+    let keyFile: URL?
     let port: Int
     let serverPort: Int
 }
@@ -25,6 +25,8 @@ enum SSHDeployer {
     /// Deploys the bundled static tally-server binary matching the remote machine's OS/arch,
     /// sets up systemd --user (Linux) or launchd (macOS), and waits for /api/v1/health.
     static func deploy(config: SSHDeployConfig, progress: @Sendable (SSHDeployStep) -> Void) async throws -> URL {
+        let isAccessingKey = config.keyFile?.startAccessingSecurityScopedResource() ?? false
+        defer { if isAccessingKey { config.keyFile?.stopAccessingSecurityScopedResource() } }
         progress(.connect)
         let unameOut: String
         do {
@@ -39,15 +41,9 @@ enum SSHDeployer {
         let goos = lines[0].contains("darwin") ? "darwin" : "linux"
         let goarch = (lines[1].contains("arm64") || lines[1].contains("aarch64")) ? "arm64" : "amd64"
 
-        guard let binaryURL = Bundle.main.url(
-            forResource: "tally-server-\(goos)-\(goarch)",
-            withExtension: nil,
-            subdirectory: "Binaries"
-        ) else {
-            throw TallyUserError("This copy of Tally can’t be installed on \(config.name). Update Tally and try again.")
-        }
-
         progress(.copy)
+        let (binaryURL, isUnpacked) = try await bundledServer(goos: goos, goarch: goarch, hostName: config.name)
+        defer { if isUnpacked { try? FileManager.default.removeItem(at: binaryURL) } }
         _ = try await runSSH(config: config, command: "mkdir -p ~/.local/bin ~/.local/share/tally")
         // Linux won't write over a program that's running, so the new one is moved into place.
         try await runSCP(config: config, localPath: binaryURL.path, remotePath: "~/.local/bin/tally-server.new")
@@ -124,15 +120,48 @@ enum SSHDeployer {
         throw TallyUserError("Tally was installed, but this Mac can’t reach it. Check that \(config.name) allows connections on port \(config.serverPort).")
     }
 
-    private static func sshBaseArgs(config: SSHDeployConfig) -> [String] {
+    /// The server for the remote computer, unpacked to a temporary file when the app carries it compressed.
+    private static func bundledServer(goos: String, goarch: String, hostName: String) async throws -> (url: URL, isUnpacked: Bool) {
+        let name = "tally-server-\(goos)-\(goarch)"
+        if let plain = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Binaries") {
+            return (plain, false)
+        }
+        guard let packed = Bundle.main.url(forResource: name, withExtension: "gz", subdirectory: "Binaries") else {
+            throw TallyUserError("This copy of Tally can’t be installed on \(hostName). Update Tally and try again.")
+        }
+        let unpacked = FileManager.default.temporaryDirectory.appending(path: name)
+        try await Task.detached {
+            FileManager.default.createFile(atPath: unpacked.path, contents: nil)
+            let output = try FileHandle(forWritingTo: unpacked)
+            defer { try? output.close() }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
+            proc.arguments = ["-c", packed.path]
+            proc.standardOutput = output
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else {
+                throw TallyUserError("This copy of Tally can’t be installed on \(hostName). Update Tally and try again.")
+            }
+        }.value
+        return (unpacked, true)
+    }
+
+    private static func connectionOptions(config: SSHDeployConfig) -> [String] {
         var args = [
             "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=accept-new",
             "-o", "ConnectTimeout=10",
-            "-p", "\(config.port)",
         ]
-        if let key = config.keyPath, !key.isEmpty {
-            args.append(contentsOf: ["-i", key])
+        #if MAC_APP_STORE
+        // The sandbox blocks ~/.ssh, so Tally skips the person's SSH settings and keeps its own list of known servers.
+        let knownHosts = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "Tally/known_hosts")
+        args.append(contentsOf: ["-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=\(knownHosts.path)"])
+        #endif
+        if let key = config.keyFile {
+            args.append(contentsOf: ["-i", key.path])
         }
         return args
     }
@@ -145,7 +174,7 @@ enum SSHDeployer {
         try await Task.detached {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            proc.arguments = sshBaseArgs(config: config) + [target(config: config), command]
+            proc.arguments = connectionOptions(config: config) + ["-p", "\(config.port)", target(config: config), command]
             let outPipe = Pipe()
             let errPipe = Pipe()
             proc.standardOutput = outPipe
@@ -165,16 +194,7 @@ enum SSHDeployer {
         try await Task.detached {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/scp")
-            var args = [
-                "-o", "BatchMode=yes",
-                "-o", "StrictHostKeyChecking=accept-new",
-                "-P", "\(config.port)",
-            ]
-            if let key = config.keyPath, !key.isEmpty {
-                args.append(contentsOf: ["-i", key])
-            }
-            args.append(contentsOf: [localPath, "\(target(config: config)):\(remotePath)"])
-            proc.arguments = args
+            proc.arguments = connectionOptions(config: config) + ["-P", "\(config.port)", localPath, "\(target(config: config)):\(remotePath)"]
             proc.standardOutput = Pipe()
             proc.standardError = Pipe()
             try proc.run()

@@ -1,4 +1,3 @@
-import Sparkle
 import SwiftUI
 import TallyCore
 import TallyUI
@@ -22,7 +21,6 @@ struct SettingsView: View {
     }
 
     @Environment(AppStore.self) private var store
-    let updater: SPUUpdater?
     @AppStorage("settingsPane") private var saved = Pane.general
 
     private var panes: [Pane] { Pane.allCases.filter { $0 != .business || (store.isAdmin && store.currentWorkspace != nil) } }
@@ -31,7 +29,7 @@ struct SettingsView: View {
     var body: some View {
         Group {
             switch pane {
-            case .general: GeneralSettings(updater: updater)
+            case .general: GeneralSettings()
             case .business: BusinessSettings()
             case .workspaces: WorkspaceSettings()
             }
@@ -74,7 +72,6 @@ extension ChangeRunner {
 
 struct GeneralSettings: View {
     @Environment(AppStore.self) private var store
-    let updater: SPUUpdater?
     @State private var changes = ChangeRunner()
 
     var body: some View {
@@ -82,12 +79,9 @@ struct GeneralSettings: View {
             if let workspace = store.currentWorkspace, store.isAdmin {
                 timer(workspace)
             }
-            if let updater {
+            if let updater = AppUpdater.shared {
                 FormSection("Updates") {
-                    Toggle("Update automatically", isOn: Binding { updater.automaticallyDownloadsUpdates } set: { on in
-                        updater.automaticallyChecksForUpdates = on || updater.automaticallyChecksForUpdates
-                        updater.automaticallyDownloadsUpdates = on
-                    })
+                    Toggle("Update automatically", isOn: Binding { updater.updatesAutomatically } set: { updater.updatesAutomatically = $0 })
                 }
             }
         }

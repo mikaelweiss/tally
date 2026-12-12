@@ -50,7 +50,14 @@ final class SetupModel {
     var selectedHost: DiscoveredHost.ID?
     var otherAddress = ""
     var userName = NSUserName()
+    #if MAC_APP_STORE
+    var keyFile = SSHKeyBookmark.savedKey
+    var hasSignInKey: Bool { keyFile != nil }
+    #else
     var keyPath = ""
+    var hasSignInKey: Bool { true }
+    private var keyFile: URL? { keyPath.isEmpty ? nil : URL(filePath: keyPath) }
+    #endif
 
     #if DEBUG
     var cloudAddress = TallyCloud.url.absoluteString
@@ -121,10 +128,18 @@ final class SetupModel {
             go(.cloudEmail)
         case .server:
             discovery.startDiscovery()
+            #if !MAC_APP_STORE
             keyPath = discovery.sshKeys.first?.path ?? ""
+            #endif
             go(.server)
         }
     }
+
+    #if MAC_APP_STORE
+    func chooseKey() {
+        if let key = SSHKeyBookmark.choose() { keyFile = key }
+    }
+    #endif
 
     func chooseHost(_ id: DiscoveredHost.ID?) {
         selectedHost = id
@@ -171,7 +186,7 @@ final class SetupModel {
     }
 
     func install() {
-        let config = SSHDeployConfig(host: host, name: hostName, username: userName, keyPath: keyPath.isEmpty ? nil : keyPath, port: 22, serverPort: 8080)
+        let config = SSHDeployConfig(host: host, name: hostName, username: userName, keyFile: keyFile, port: 22, serverPort: 8080)
         installStep = .connect
         rejectedHost = nil
         go(.installing)

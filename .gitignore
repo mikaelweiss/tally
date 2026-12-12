@@ -13,6 +13,8 @@ server/bin/
 server/tally-server
 apple/macOS/Tally/Resources/Binaries/*
 !apple/macOS/Tally/Resources/Binaries/.gitkeep
+apple/macOS/AppStore/Binaries/*
+!apple/macOS/AppStore/Binaries/.gitkeep
 push-relay/node_modules/
 push-relay/.wrangler/
 __pycache__/
