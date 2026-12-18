@@ -8,6 +8,12 @@
 - **Distribution:** The Mac app ships two ways from one codebase: a Developer ID–signed, notarized DMG + Sparkle EdDSA `appcast.xml` via GitHub Releases (`Tally` target), and a sandboxed Mac App Store build (`TallyAppStore` target, `MAC_APP_STORE` flag, no Sparkle, uploaded with `scripts/testflight-macos.sh`) on the same App Store listing as iOS. iOS ships via the App Store and TestFlight (`scripts/testflight-ios.sh`).
 - **Mac App Store sandbox:** Code the sandbox blocks (reading `~/.ssh`, Sparkle) stays behind `MAC_APP_STORE`. The App Store build reads only the SSH key the person picks, and its bundled servers ship gzip-compressed.
 
+## Commands
+- Server: `go test -race ./...` in `server/`.
+- Shared Swift core: `swift test` in `apple/Packages/TallyCore`.
+- Xcode project is generated: run `xcodegen` in `apple/` after editing `apple/project.yml`.
+- Release: `scripts/release.sh <macos|ios|server> <version>` (from a clean `main`); macOS release builds run in `.github/workflows/release-macos.yml` on the pushed tag.
+
 ## Architecture Invariants
 - **Single-cursor sync (`sync_seq`):** Every workspace on the server increments one monotonic `sync_seq` inside the same SQLite write transaction as every mutation. Deletes are soft deletes (`deleted_at` + bumped `sync_seq`).
 - **One sync pull path:** Cold launch, wake from sleep, reconnect, manual refresh, and SSE (`{"seq": N}`) all invoke the same `GET /api/v1/workspaces/{id}/sync?since={seq}` path.
@@ -32,6 +38,3 @@
 - PRs add plain 1-line end-user notes in `changelogs/unreleased/<channel>/<slug>.<type>.md` (`channel`: `macos`, `ios`, `server`; `type`: `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`).
 - Canonical summary buckets: `performance-improvements.changed.md` and `various-bug-fixes.fixed.md`.
 - PRs never edit `changelogs/<channel>.json`; only `scripts/release.sh` compiles unreleased fragments into JSON and deletes consumed files.
-
-## Attribution Rule
-- Never include AI attribution in commits, PRs, or code (no `Co-Authored-By`, no AI footers, no AI session links or emails).
