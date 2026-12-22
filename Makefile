@@ -7,6 +7,7 @@ XCODEBUILD := xcodebuild -quiet -project apple/Tally.xcodeproj -derivedDataPath 
 setup:
 	@command -v go >/dev/null || { echo "Install Go first."; exit 1; }
 	@command -v xcodegen >/dev/null || { echo "Install xcodegen first."; exit 1; }
+	@command -v swiftformat >/dev/null || { echo "Install swiftformat first."; exit 1; }
 	git config core.hooksPath .githooks
 	cd server && go mod download
 	$(MAKE) project

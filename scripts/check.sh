@@ -18,6 +18,11 @@ if touches '^server/'; then
   (cd server && go vet ./... && go test ./...)
 fi
 
+if touches '^apple/.*\.swift$|^\.swiftformat$'; then
+  echo "== Swift formatting"
+  swiftformat --lint --quiet apple || { echo "Run: swiftformat apple"; exit 1; }
+fi
+
 if touches '^apple/Packages/'; then
   echo "== shared Swift"
   make test-core
