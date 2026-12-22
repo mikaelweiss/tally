@@ -335,9 +335,9 @@ func (s *Server) handleOTPVerify(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request, mc memberContext) {
 	var req struct {
-		Role        string `json:"role"`
-		Email       string `json:"email"`
-		TTLHours    int    `json:"ttl_hours"`
+		Role     string `json:"role"`
+		Email    string `json:"email"`
+		TTLHours int    `json:"ttl_hours"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Could not read invite settings.")

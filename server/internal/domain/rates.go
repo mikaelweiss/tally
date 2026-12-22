@@ -42,14 +42,14 @@ const (
 
 // RateInput holds all candidate hourly rates for resolving an entry's billable rate.
 type RateInput struct {
-	ProjectBillable         bool
-	ProjectRateMethod       RateMethod
-	ProjectHourlyRateCents  int64
-	ProjectTaskBillable     bool
-	ProjectTaskRateCents    *int64
-	TaskDefaultRateCents    int64
-	ProjectMemberRateCents  *int64
-	MemberDefaultRateCents  int64
+	ProjectBillable        bool
+	ProjectRateMethod      RateMethod
+	ProjectHourlyRateCents int64
+	ProjectTaskBillable    bool
+	ProjectTaskRateCents   *int64
+	TaskDefaultRateCents   int64
+	ProjectMemberRateCents *int64
+	MemberDefaultRateCents int64
 }
 
 // ResolveBillableRate resolves whether an entry is billable and its hourly rate in cents.
@@ -178,14 +178,14 @@ type InvoiceTotals struct {
 // BuildInvoiceLines groups billable entries, applies time rounding, and computes totals.
 func BuildInvoiceLines(entries []BillableEntry, grouping GroupingMode, rounding RoundingMode, discountBps, taxBps int64, includeNotes bool) InvoiceTotals {
 	type bucket struct {
-		key             string
-		description     string
-		rateCents       int64
-		totalMinutes    int64
-		notes           []string
-		seenNotes       map[string]struct{}
-		weightedCents   int64
-		mixedRates      bool
+		key           string
+		description   string
+		rateCents     int64
+		totalMinutes  int64
+		notes         []string
+		seenNotes     map[string]struct{}
+		weightedCents int64
+		mixedRates    bool
 	}
 
 	buckets := map[string]*bucket{}
