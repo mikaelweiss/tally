@@ -18,10 +18,10 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
         }
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    nonisolated func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
         Task { @MainActor in
             do {
-                self.continuation?.resume(returning: try await Self.paginate(webView))
+                try await self.continuation?.resume(returning: Self.paginate(webView))
             } catch {
                 self.continuation?.resume(throwing: error)
             }
@@ -34,33 +34,35 @@ final class PDFExporter: NSObject, WKNavigationDelegate {
     private static func paginate(_ webView: WKWebView) async throws -> Data {
         let page = CGSize(width: 612, height: 792)
         let height = try await webView.evaluateJavaScript("""
-            (() => {
-              const page = \(page.height), margin = 48;
-              for (const el of document.querySelectorAll('tbody tr, .sum, .total, .note')) {
-                const box = el.getBoundingClientRect(), end = (Math.floor(box.top / page) + 1) * page;
-                if (box.bottom <= end - margin || box.height > page - margin * 2) continue;
-                const gap = document.createElement(el.tagName === 'TR' ? 'tr' : 'div'), space = end + margin - box.top;
-                if (el.tagName === 'TR') gap.innerHTML = `<td colspan="4" style="border:0;padding:0;height:${space}px"></td>`;
-                else gap.style.height = `${space}px`;
-                el.before(gap);
-              }
-              const pages = Math.ceil(Math.max(document.body.scrollHeight, page) / page);
-              document.documentElement.style.height = `${pages * page}px`;
-              return pages * page;
-            })()
-            """) as? Double ?? page.height
+        (() => {
+          const page = \(page.height), margin = 48;
+          for (const el of document.querySelectorAll('tbody tr, .sum, .total, .note')) {
+            const box = el.getBoundingClientRect(), end = (Math.floor(box.top / page) + 1) * page;
+            if (box.bottom <= end - margin || box.height > page - margin * 2) continue;
+            const gap = document.createElement(el.tagName === 'TR' ? 'tr' : 'div'), space = end + margin - box.top;
+            if (el.tagName === 'TR') gap.innerHTML = `<td colspan="4" style="border:0;padding:0;height:${space}px"></td>`;
+            else gap.style.height = `${space}px`;
+            el.before(gap);
+          }
+          const pages = Math.ceil(Math.max(document.body.scrollHeight, page) / page);
+          document.documentElement.style.height = `${pages * page}px`;
+          return pages * page;
+        })()
+        """) as? Double ?? page.height
         let result = PDFDocument()
-        for index in 0..<max(1, Int((height / page.height).rounded(.up))) {
+        for index in 0 ..< max(1, Int((height / page.height).rounded(.up))) {
             let config = WKPDFConfiguration()
             config.rect = CGRect(origin: CGPoint(x: 0, y: CGFloat(index) * page.height), size: page)
             let data = try await webView.pdf(configuration: config)
-            if let sheet = PDFDocument(data: data)?.page(at: 0) { result.insert(sheet, at: index) }
+            if let sheet = PDFDocument(data: data)?.page(at: 0) {
+                result.insert(sheet, at: index)
+            }
         }
         guard let data = result.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
         return data
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    nonisolated func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
         Task { @MainActor in
             self.continuation?.resume(throwing: error)
             self.continuation = nil

@@ -123,7 +123,7 @@ public enum InvoiceBuilder {
             bucket.totalMinutes += mins
             bucket.weightedCents += TimeMath.computeLineAmountCents(minutes: mins, hourlyRateCents: e.billableRateCents)
             let note = e.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-            if includeNotes && !note.isEmpty && bucket.seenNotes.insert(note).inserted {
+            if includeNotes, !note.isEmpty, bucket.seenNotes.insert(note).inserted {
                 bucket.notes.append(note)
             }
         }

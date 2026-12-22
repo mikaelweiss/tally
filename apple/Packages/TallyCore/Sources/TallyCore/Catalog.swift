@@ -14,7 +14,9 @@ public struct WorkspaceCatalog: Sendable {
         self.api = api
     }
 
-    private var root: String { "/api/v1/workspaces/\(workspace.id)" }
+    private var root: String {
+        "/api/v1/workspaces/\(workspace.id)"
+    }
 
     private func change(local: () throws -> Void, remote: (TallyAPIClient) async throws -> Void) async throws {
         if workspace.connectionMode == .local {
@@ -208,34 +210,34 @@ public struct WorkspaceCatalog: Sendable {
     }
 }
 
-extension WorkspaceRepository {
-    func exists(_ record: some PersistableRecord & Identifiable<String> & TableRecord & FetchableRecord) throws -> Bool {
+public extension WorkspaceRepository {
+    internal func exists(_ record: some PersistableRecord & Identifiable<String> & TableRecord & FetchableRecord) throws -> Bool {
         try db.queue.read { try type(of: record).filter(key: record.id).fetchCount($0) > 0 }
     }
 
-    public func saveMember(_ member: WorkspaceMember) throws {
+    func saveMember(_ member: WorkspaceMember) throws {
         try db.queue.write { try member.save($0) }
     }
 
-    public func listProjectTasks(projectID: String) throws -> [ProjectTask] {
+    func listProjectTasks(projectID: String) throws -> [ProjectTask] {
         try db.queue.read { db in
             try ProjectTask.filter(Column("project_id") == projectID && Column("deleted_at") == nil).fetchAll(db)
         }
     }
 
-    public func listProjectMembers(workspaceID: String) throws -> [ProjectMember] {
+    func listProjectMembers(workspaceID: String) throws -> [ProjectMember] {
         try db.queue.read { db in
             try ProjectMember.filter(Column("workspace_id") == workspaceID && Column("deleted_at") == nil).fetchAll(db)
         }
     }
 
-    public func listTimesheetWeeks(workspaceID: String) throws -> [TimesheetWeek] {
+    func listTimesheetWeeks(workspaceID: String) throws -> [TimesheetWeek] {
         try db.queue.read { db in
             try TimesheetWeek.filter(Column("workspace_id") == workspaceID).order(Column("week_start_date").desc).fetchAll(db)
         }
     }
 
-    func saveProjectTask(workspaceID: String, projectID: String, taskID: String, billable: Bool, hourlyRateCents: Int64?) throws {
+    internal func saveProjectTask(workspaceID: String, projectID: String, taskID: String, billable: Bool, hourlyRateCents: Int64?) throws {
         try db.queue.write { db in
             var row = try ProjectTask.filter(Column("project_id") == projectID && Column("task_id") == taskID).fetchOne(db)
                 ?? ProjectTask(workspaceID: workspaceID, projectID: projectID, taskID: taskID)
@@ -247,7 +249,7 @@ extension WorkspaceRepository {
     }
 
     /// Reapplies the current rate rules to time that is not approved or invoiced.
-    public func refreshUnlockedRates(workspaceID: String) throws {
+    func refreshUnlockedRates(workspaceID: String) throws {
         try db.queue.write { db in
             let open = try TimeEntry.filter(
                 Column("workspace_id") == workspaceID && Column("deleted_at") == nil
@@ -267,7 +269,7 @@ extension WorkspaceRepository {
     }
 
     /// Points a workspace that just moved to a server at its new home. The next sync replaces this Mac's copy of who tracked what.
-    public func finishMove(workspace: Workspace, mode: WorkspaceConnectionMode, serverURL: String, memberID: String) throws -> Workspace {
+    func finishMove(workspace: Workspace, mode: WorkspaceConnectionMode, serverURL: String, memberID: String) throws -> Workspace {
         var moved = workspace
         moved.connectionMode = mode
         moved.serverURL = serverURL

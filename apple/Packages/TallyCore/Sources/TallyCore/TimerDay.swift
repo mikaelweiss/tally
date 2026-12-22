@@ -14,5 +14,7 @@ public enum TimerDay: Sendable, Equatable {
         }
     }
 
-    public var canHoldTimer: Bool { self == .today || self == .yesterday }
+    public var canHoldTimer: Bool {
+        self == .today || self == .yesterday
+    }
 }

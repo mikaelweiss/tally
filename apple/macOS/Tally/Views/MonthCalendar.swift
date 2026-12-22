@@ -27,12 +27,12 @@ struct MonthCalendar: View {
     private var days: [Date?] {
         let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 0
         let blanks = (calendar.component(.weekday, from: month) - calendar.firstWeekday + 7) % 7
-        return Array(repeating: nil, count: blanks) + (0..<count).map { calendar.date(byAdding: .day, value: $0, to: month) }
+        return Array(repeating: nil, count: blanks) + (0 ..< count).map { calendar.date(byAdding: .day, value: $0, to: month) }
     }
 
     private var weekdays: [String] {
         let names = calendar.veryShortStandaloneWeekdaySymbols
-        return (0..<7).map { names[($0 + calendar.firstWeekday - 1) % 7] }
+        return (0 ..< 7).map { names[($0 + calendar.firstWeekday - 1) % 7] }
     }
 
     var body: some View {
@@ -54,7 +54,11 @@ struct MonthCalendar: View {
                         .accessibilityHidden(true)
                 }
                 ForEach(Array(days.enumerated()), id: \.offset) { _, day in
-                    if let day { cell(day) } else { Color.clear.frame(height: 30) }
+                    if let day {
+                        cell(day)
+                    } else {
+                        Color.clear.frame(height: 30)
+                    }
                 }
             }
         }

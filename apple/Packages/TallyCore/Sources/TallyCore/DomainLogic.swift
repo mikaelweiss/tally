@@ -44,7 +44,7 @@ public struct CostRatePoint: Sendable, Equatable {
 
 public enum RateResolver {
     public static func resolveBillableRate(_ input: RateInput) -> (billable: Bool, rateCents: Int64) {
-        guard input.projectBillable && input.projectTaskBillable else {
+        guard input.projectBillable, input.projectTaskBillable else {
             return (false, 0)
         }
         switch input.projectRateMethod {
@@ -99,7 +99,7 @@ public enum TimeMath {
     }
 
     public static func computeLineAmountCents(minutes: Int64, hourlyRateCents: Int64) -> Int64 {
-        guard minutes > 0 && hourlyRateCents > 0 else { return 0 }
+        guard minutes > 0, hourlyRateCents > 0 else { return 0 }
         return Int64((Double(minutes) * Double(hourlyRateCents) / 60.0).rounded())
     }
 
@@ -109,8 +109,7 @@ public enum TimeMath {
         guard !input.isEmpty else { return nil }
         if input.contains(":") {
             let parts = input.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 2, let m = Int64(parts[1]), (0..<60).contains(m) else { return nil }
-            guard let h = parts[0].isEmpty ? 0 : Int64(parts[0]), h >= 0 else { return nil }
+            guard parts.count == 2, let m = Int64(parts[1]), (0 ..< 60).contains(m), let h = parts[0].isEmpty ? 0 : Int64(parts[0]), h >= 0 else { return nil }
             return h * 60 + m
         }
         if input.contains("h") || input.contains("m") {
@@ -192,7 +191,7 @@ public enum IdleAdjuster {
                 movedIdleSegment: nil
             )
 
-        case .moveToNewEntry(let newEntryID):
+        case let .moveToNewEntry(newEntryID):
             var trimmed = runningSegment
             trimmed.endedAt = idleStartStr
             let moved = TimeSegment(
@@ -263,11 +262,11 @@ public struct LocalSyncStore: Sendable {
 
         try db.queue.write { db in
             let running = try TimeSegment.fetchAll(db, sql: """
-                SELECT time_segments.* FROM time_segments
-                JOIN time_entries ON time_entries.id = time_segments.time_entry_id
-                WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
-                  AND time_entries.member_id = (SELECT member_id FROM time_entries WHERE id = ?)
-                """, arguments: [workspaceID, entryID])
+            SELECT time_segments.* FROM time_segments
+            JOIN time_entries ON time_entries.id = time_segments.time_entry_id
+            WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
+              AND time_entries.member_id = (SELECT member_id FROM time_entries WHERE id = ?)
+            """, arguments: [workspaceID, entryID])
             for var seg in running {
                 seg.endedAt = nowStr
                 try seg.update(db)
@@ -299,8 +298,8 @@ public struct LocalSyncStore: Sendable {
     /// un-acked local mutations in `pending_mutations`.
     public func applyServerDelta(workspaceID: String, delta: SyncDelta) throws {
         try db.queue.write { db in
-            let pendingEntityIDs = Set(
-                try PendingMutation
+            let pendingEntityIDs = try Set(
+                PendingMutation
                     .filter(Column("workspace_id") == workspaceID)
                     .fetchAll(db)
                     .map(\.entityID)

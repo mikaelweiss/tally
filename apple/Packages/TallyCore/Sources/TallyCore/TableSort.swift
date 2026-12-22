@@ -30,7 +30,9 @@ public struct TableSort: Equatable, Sendable {
         return rows.enumerated().sorted { a, b in
             for key in keys {
                 let result = compare(key.column, a.element, b.element)
-                if result != .orderedSame { return (result == .orderedAscending) == key.isAscending }
+                if result != .orderedSame {
+                    return (result == .orderedAscending) == key.isAscending
+                }
             }
             return a.offset < b.offset
         }.map(\.element)

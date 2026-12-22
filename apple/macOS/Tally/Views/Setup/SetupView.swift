@@ -68,7 +68,8 @@ struct SetupView: View {
 
     private var place: some View {
         page(model.purpose == .newWorkspace ? "Where should Tally keep your time?" : "Where should this workspace move?",
-             model.purpose == .newWorkspace ? "You can move it later." : "All your time, projects, and invoices move with it.") {
+             model.purpose == .newWorkspace ? "You can move it later." : "All your time, projects, and invoices move with it.")
+        {
             FormSection {
                 ForEach(model.places, id: \.self) { option in
                     ChoiceRow(isSelected: option == model.place) { model.place = option } label: { placeLabel(option) }
@@ -99,7 +100,7 @@ struct SetupView: View {
         page("Sign in to Tally Cloud", "We’ll email you a code. There’s no password to remember.") {
             FormSection {
                 #if DEBUG
-                TextField("Server", text: $model.cloudAddress)
+                    TextField("Server", text: $model.cloudAddress)
                 #endif
                 TextField("Email", text: $model.email, prompt: Text(verbatim: "name@example.com"))
                     .textContentType(.emailAddress)
@@ -140,9 +141,10 @@ struct SetupView: View {
     private var server: some View {
         page(model.rejectedHost.map { "Tally can’t sign in to \($0)" } ?? "Choose your server",
              model.rejectedHost != nil
-                ? "Check the user name, and make sure your SSH key is allowed on that computer."
-                : (model.discovery.hosts.isEmpty ? "Enter the address of a Mac or Linux computer you can sign in to." : "Tally found these computers on your network."),
-             isLong: true) {
+                 ? "Check the user name, and make sure your SSH key is allowed on that computer."
+                 : (model.discovery.hosts.isEmpty ? "Enter the address of a Mac or Linux computer you can sign in to." : "Tally found these computers on your network."),
+             isLong: true)
+        {
             if model.rejectedHost == nil {
                 FormSection {
                     if !model.discovery.hosts.isEmpty {
@@ -160,20 +162,20 @@ struct SetupView: View {
             FormSection(model.hostName.isEmpty ? "Sign in" : "Sign in to \(model.hostName)") {
                 TextField("User name", text: $model.userName)
                 #if MAC_APP_STORE
-                LabeledContent("SSH key") {
-                    HStack {
-                        if let key = model.keyFile {
-                            Text(key.lastPathComponent)
+                    LabeledContent("SSH key") {
+                        HStack {
+                            if let key = model.keyFile {
+                                Text(key.lastPathComponent)
+                            }
+                            Button(model.keyFile == nil ? "Choose…" : "Change…", action: model.chooseKey)
                         }
-                        Button(model.keyFile == nil ? "Choose…" : "Change…", action: model.chooseKey)
                     }
-                }
                 #else
-                if !model.discovery.sshKeys.isEmpty {
-                    Picker("SSH key", selection: $model.keyPath) {
-                        ForEach(model.discovery.sshKeys) { Text($0.name).tag($0.path) }
+                    if !model.discovery.sshKeys.isEmpty {
+                        Picker("SSH key", selection: $model.keyPath) {
+                            ForEach(model.discovery.sshKeys) { Text($0.name).tag($0.path) }
+                        }
                     }
-                }
                 #endif
             }
         }

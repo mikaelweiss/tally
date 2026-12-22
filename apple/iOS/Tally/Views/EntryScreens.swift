@@ -36,9 +36,17 @@ struct NewEntryScreen: View {
     @State private var errorMessage: String?
     @State private var adding: CatalogForm?
 
-    private var isMissingWork: Bool { store.projects.isEmpty || store.tasks.isEmpty }
-    private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
-    private var canTrack: Bool { !projectID.isEmpty && !taskID.isEmpty }
+    private var isMissingWork: Bool {
+        store.projects.isEmpty || store.tasks.isEmpty
+    }
+
+    private var minutes: Int64? {
+        TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    private var canTrack: Bool {
+        !projectID.isEmpty && !taskID.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -117,7 +125,9 @@ struct NewEntryScreen: View {
 
     private func startTimer() {
         question = TimerQuestion(store.selectedDate, start: save, addTime: addTime)
-        if question == nil { save(on: Date()) }
+        if question == nil {
+            save(on: Date())
+        }
     }
 
     private func save(on day: Date) {
@@ -208,7 +218,9 @@ struct EditEntryScreen: View {
 
     private func save() {
         do {
-            if let start = edit.spans.map(\.start).min() { edit.entryDate = DateFormatting.ymd(start) }
+            if let start = edit.spans.map(\.start).min() {
+                edit.entryDate = DateFormatting.ymd(start)
+            }
             try store.updateEntry(detail.id, edit: edit)
             dismiss()
         } catch {
@@ -219,7 +231,11 @@ struct EditEntryScreen: View {
 
 extension View {
     func confirmDelete(_ entry: Binding<TimeEntryDetail?>, perform: @escaping (TimeEntryDetail) -> Void) -> some View {
-        alert("Delete This Entry?", isPresented: Binding { entry.wrappedValue != nil } set: { if !$0 { entry.wrappedValue = nil } }, presenting: entry.wrappedValue) { detail in
+        alert("Delete This Entry?", isPresented: Binding { entry.wrappedValue != nil } set: {
+            if !$0 {
+                entry.wrappedValue = nil
+            }
+        }, presenting: entry.wrappedValue) { detail in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { perform(detail) }
         } message: { detail in

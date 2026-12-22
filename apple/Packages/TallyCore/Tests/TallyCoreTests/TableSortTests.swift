@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 @testable import TallyCore
+import Testing
 
 private struct Row { let name: String; let day: Int }
 
@@ -25,6 +25,8 @@ private func order(_ sort: TableSort) -> [String] {
 
 @Test func aThirdClickGoesBackToTheUsualOrder() {
     var sort = TableSort()
-    for _ in 0..<3 { sort.click("name") }
+    for _ in 0 ..< 3 {
+        sort.click("name")
+    }
     #expect(order(sort) == ["b2", "a1", "b1", "a2"])
 }

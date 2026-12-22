@@ -8,7 +8,10 @@ struct DiscoveredHost: Identifiable, Hashable, Sendable {
         case sshConfig = "SSH settings"
     }
 
-    var id: String { "\(source.rawValue):\(address)" }
+    var id: String {
+        "\(source.rawValue):\(address)"
+    }
+
     let name: String
     let address: String
     let source: Source
@@ -16,7 +19,10 @@ struct DiscoveredHost: Identifiable, Hashable, Sendable {
 }
 
 struct SSHKeyFile: Identifiable, Hashable, Sendable {
-    var id: String { path }
+    var id: String {
+        path
+    }
+
     let name: String
     let path: String
 }
@@ -50,11 +56,11 @@ final class HostDiscovery {
         guard let urls = try? FileManager.default.contentsOfDirectory(at: sshDir, includingPropertiesForKeys: nil) else {
             return []
         }
-        let ignored: Set<String> = ["known_hosts", "known_hosts.old", "authorized_keys", "config"]
+        let ignored: Set = ["known_hosts", "known_hosts.old", "authorized_keys", "config"]
         return urls.compactMap { url -> SSHKeyFile? in
             let name = url.lastPathComponent
-            guard !name.hasSuffix(".pub"), !name.hasPrefix("."), !ignored.contains(name) else { return nil }
-            guard let handle = try? FileHandle(forReadingFrom: url),
+            guard !name.hasSuffix(".pub"), !name.hasPrefix("."), !ignored.contains(name),
+                  let handle = try? FileHandle(forReadingFrom: url),
                   let head = try? handle.read(upToCount: 40),
                   let text = String(data: head, encoding: .utf8),
                   text.contains("PRIVATE KEY") else { return nil }
@@ -70,7 +76,7 @@ final class HostDiscovery {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.lowercased().hasPrefix("host ") {
                 let alias = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if !alias.isEmpty && !alias.contains("*") && !alias.contains("?") {
+                if !alias.isEmpty, !alias.contains("*"), !alias.contains("?") {
                     found.append(DiscoveredHost(name: alias, address: alias, source: .sshConfig, osHint: "SSH"))
                 }
             }
@@ -106,7 +112,7 @@ final class HostDiscovery {
         }.value
     }
 
-    nonisolated private static func parseTailscaleJSON(_ data: Data) -> [DiscoveredHost] {
+    private nonisolated static func parseTailscaleJSON(_ data: Data) -> [DiscoveredHost] {
         struct Status: Decodable {
             struct Peer: Decodable {
                 let HostName: String?
@@ -115,6 +121,7 @@ final class HostDiscovery {
                 let OS: String?
                 let Online: Bool?
             }
+
             let Peer: [String: Peer]?
         }
         guard let status = try? JSONDecoder().decode(Status.self, from: data),

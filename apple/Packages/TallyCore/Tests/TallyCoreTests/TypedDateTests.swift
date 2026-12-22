@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 @testable import TallyCore
+import Testing
 
 private let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)

@@ -1,5 +1,5 @@
-import Testing
 @testable import TallyUI
+import Testing
 
 @Test func hourMarksGroupByFiveAndDrawTheHourInProgress() {
     #expect(MarkGroup.groups(minutes: 0).isEmpty)

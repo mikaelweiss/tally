@@ -3,7 +3,9 @@ import GRDB
 
 public struct TallyUserError: LocalizedError, Sendable {
     public let message: String
-    public var errorDescription: String? { message }
+    public var errorDescription: String? {
+        message
+    }
 
     public init(_ message: String) {
         self.message = message
@@ -146,7 +148,7 @@ public struct TallyAPIClient: Sendable {
     }
 
     public func health() async throws -> HealthResponse {
-        try await request(method: "GET", path: "/api/v1/health", body: Optional<Int>.none)
+        try await request(method: "GET", path: "/api/v1/health", body: Int?.none)
     }
 
     public func bootstrap(displayName: String, workspaceName: String, email: String = "") async throws -> BootstrapResponse {
@@ -195,7 +197,7 @@ public struct TallyAPIClient: Sendable {
 
     public func listWorkspaces() async throws -> [RemoteWorkspaceSummary] {
         struct Wrapper: Decodable { let workspaces: [RemoteWorkspaceSummary] }
-        let res: Wrapper = try await request(method: "GET", path: "/api/v1/workspaces", body: Optional<Int>.none)
+        let res: Wrapper = try await request(method: "GET", path: "/api/v1/workspaces", body: Int?.none)
         return res.workspaces
     }
 
@@ -233,7 +235,9 @@ public struct TallyAPIClient: Sendable {
                     if let (bytes, response) = try? await session.bytes(for: request), (response as? HTTPURLResponse)?.statusCode == 200 {
                         wait = 2
                         do {
-                            for try await line in bytes.lines where line.hasPrefix("data: ") { continuation.yield() }
+                            for try await line in bytes.lines where line.hasPrefix("data: ") {
+                                continuation.yield()
+                            }
                         } catch {}
                     }
                     try? await Task.sleep(for: .seconds(wait))
@@ -246,7 +250,7 @@ public struct TallyAPIClient: Sendable {
     }
 
     public func syncPull(workspaceID: String, since: Int64) async throws -> SyncPullResponse {
-        try await request(method: "GET", path: "/api/v1/workspaces/\(workspaceID)/sync?since=\(since)", body: Optional<Int>.none)
+        try await request(method: "GET", path: "/api/v1/workspaces/\(workspaceID)/sync?since=\(since)", body: Int?.none)
     }
 
     public func pushMutations(workspaceID: String, mutations: [PendingMutation]) async throws -> MutationPushResponse {
@@ -266,12 +270,12 @@ public struct TallyAPIClient: Sendable {
 
     public func stopActiveTimer(workspaceID: String) async throws {
         struct Ack: Decodable { let stopped: Bool }
-        let _: Ack = try await request(method: "POST", path: "/api/v1/workspaces/\(workspaceID)/timers/stop-active", body: Optional<Int>.none)
+        let _: Ack = try await request(method: "POST", path: "/api/v1/workspaces/\(workspaceID)/timers/stop-active", body: Int?.none)
     }
 
     public func submitTimesheet(workspaceID: String, weekStart: String) async throws {
         struct Ack: Decodable { let status: String }
-        let _: Ack = try await request(method: "POST", path: "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/submit", body: Optional<Int>.none)
+        let _: Ack = try await request(method: "POST", path: "/api/v1/workspaces/\(workspaceID)/timesheets/\(weekStart)/submit", body: Int?.none)
     }
 
     public func approveTimesheet(workspaceID: String, weekStart: String, memberID: String) async throws {
@@ -342,8 +346,8 @@ public struct TallyAPIClient: Sendable {
                 projects: projects,
                 tasks: tasks,
                 project_tasks: projects.flatMap { (try? repo.listProjectTasks(projectID: $0.id)) ?? [] },
-                member: try repo.listMembers(workspaceID: workspace.id).first { $0.id == workspace.currentMemberID },
-                member_cost_rates: try repo.listCostRates(workspaceID: workspace.id, memberID: workspace.currentMemberID),
+                member: repo.listMembers(workspaceID: workspace.id).first { $0.id == workspace.currentMemberID },
+                member_cost_rates: repo.listCostRates(workspaceID: workspace.id, memberID: workspace.currentMemberID),
                 invoices: invoices,
                 invoice_line_items: invoices.flatMap { (try? repo.invoiceLineItems(invoiceID: $0.id)) ?? [] },
                 time_entries: entries,
@@ -352,11 +356,11 @@ public struct TallyAPIClient: Sendable {
         )
     }
 
-    func send<Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws {
+    func send(_ method: String, _ path: String, body: (some Encodable)?) async throws {
         let _: IgnoredResponse = try await request(method: method, path: path, body: body)
     }
 
-    func request<Body: Encodable, Res: Decodable>(method: String, path: String, body: Body?) async throws -> Res {
+    func request<Res: Decodable>(method: String, path: String, body: (some Encodable)?) async throws -> Res {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw TallyUserError("The server address is invalid. Check your workspace settings.")
         }
@@ -381,9 +385,10 @@ public struct TallyAPIClient: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw TallyUserError("Could not reach the server. Please try again.")
         }
-        guard (200..<300).contains(http.statusCode) else {
+        guard (200 ..< 300).contains(http.statusCode) else {
             if let apiErr = try? JSONDecoder().decode(APIErrorPayload.self, from: data),
-               let msg = apiErr.message, !msg.isEmpty {
+               let msg = apiErr.message, !msg.isEmpty
+            {
                 throw TallyUserError(msg)
             }
             throw TallyUserError("That request could not be completed right now. Please try again.")
@@ -398,7 +403,8 @@ private struct AnyRawJSON: Encodable {
     let raw: String
     func encode(to encoder: Encoder) throws {
         guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) else {
+              let obj = try? JSONSerialization.jsonObject(with: data)
+        else {
             var container = encoder.singleValueContainer()
             try container.encode([String: String]())
             return
@@ -430,7 +436,10 @@ private struct AnyRawJSON: Encodable {
 
 private struct AnyCodableBox: Encodable {
     let value: Any
-    init(_ value: Any) { self.value = value }
+    init(_ value: Any) {
+        self.value = value
+    }
+
     func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch value {
@@ -445,9 +454,17 @@ private struct AnyCodableBox: Encodable {
 
 private struct DynamicCodingKey: CodingKey {
     var stringValue: String
-    var intValue: Int? { nil }
-    init?(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue: Int) { nil }
+    var intValue: Int? {
+        nil
+    }
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+    }
+
+    init?(intValue _: Int) {
+        nil
+    }
 }
 
 /// Coordinates the single pull path and FIFO outbox draining.
@@ -479,7 +496,9 @@ public actor SyncCoordinator {
                 var found: [String] = []
                 for res in pushResp.results where res.code != "server_error" {
                     try PendingMutation.deleteOne(db, key: res.mutationID)
-                    if res.status == "rejected", let msg = res.message { found.append(msg) }
+                    if res.status == "rejected", let msg = res.message {
+                        found.append(msg)
+                    }
                 }
                 if !found.isEmpty {
                     // The local copy kept a change the server refused, so fetch everything again to undo it.
@@ -500,22 +519,42 @@ public actor SyncCoordinator {
 
     private func applyFullPull(_ pull: SyncPullResponse) async throws {
         try await db.queue.write { db in
-            let pendingIDs = Set(
-                try PendingMutation
+            let pendingIDs = try Set(
+                PendingMutation
                     .filter(Column("workspace_id") == self.workspaceID)
                     .fetchAll(db)
                     .map(\.entityID)
             )
-            for m in pull.changes.members { try m.save(db) }
-            for cr in pull.changes.memberCostRates { try cr.save(db) }
-            for c in pull.changes.clients { try c.save(db) }
-            for p in pull.changes.projects { try p.save(db) }
-            for t in pull.changes.tasks { try t.save(db) }
-            for pt in pull.changes.projectTasks { try pt.save(db) }
-            for pm in pull.changes.projectMembers { try pm.save(db) }
-            for inv in pull.changes.invoices { try inv.save(db) }
-            for li in pull.changes.invoiceLineItems { try li.save(db) }
-            for wk in pull.changes.timesheetWeeks { try wk.save(db) }
+            for m in pull.changes.members {
+                try m.save(db)
+            }
+            for cr in pull.changes.memberCostRates {
+                try cr.save(db)
+            }
+            for c in pull.changes.clients {
+                try c.save(db)
+            }
+            for p in pull.changes.projects {
+                try p.save(db)
+            }
+            for t in pull.changes.tasks {
+                try t.save(db)
+            }
+            for pt in pull.changes.projectTasks {
+                try pt.save(db)
+            }
+            for pm in pull.changes.projectMembers {
+                try pm.save(db)
+            }
+            for inv in pull.changes.invoices {
+                try inv.save(db)
+            }
+            for li in pull.changes.invoiceLineItems {
+                try li.save(db)
+            }
+            for wk in pull.changes.timesheetWeeks {
+                try wk.save(db)
+            }
             for e in pull.changes.timeEntries where !pendingIDs.contains(e.id) {
                 try e.save(db)
             }

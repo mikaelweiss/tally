@@ -7,7 +7,9 @@ struct ReportsView: View {
     enum Span: CaseIterable, Identifiable {
         case thisWeek, lastWeek, thisMonth, lastMonth, thisYear, custom
 
-        var id: Self { self }
+        var id: Self {
+            self
+        }
 
         var title: LocalizedStringKey {
             switch self {
@@ -35,8 +37,13 @@ struct ReportsView: View {
     @Binding var options: Options
     @State private var selectedEntry: TimeEntryDetail.ID?
 
-    private var showsPeople: Bool { store.isAdmin && store.isShared }
-    private var tab: Tab { options.tab == .people && !showsPeople ? .projects : options.tab }
+    private var showsPeople: Bool {
+        store.isAdmin && store.isShared
+    }
+
+    private var tab: Tab {
+        options.tab == .people && !showsPeople ? .projects : options.tab
+    }
 
     private var dates: (from: Date, to: Date) {
         let calendar = Calendar.current
@@ -107,7 +114,9 @@ struct ReportsView: View {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: Binding { tab } set: { options.tab = $0 }) {
                     Text("Projects").tag(Tab.projects)
-                    if showsPeople { Text("People").tag(Tab.people) }
+                    if showsPeople {
+                        Text("People").tag(Tab.people)
+                    }
                     Text("Entries").tag(Tab.entries)
                 }
                 .pickerStyle(.segmented)
@@ -125,7 +134,9 @@ struct ReportsView: View {
             }
             ToolbarItem {
                 Button("Export", systemImage: "square.and.arrow.up") {
-                    if let report { export(report) }
+                    if let report {
+                        export(report)
+                    }
                 }
                 .help("Export as CSV")
                 .disabled(report?.entries.isEmpty ?? true)

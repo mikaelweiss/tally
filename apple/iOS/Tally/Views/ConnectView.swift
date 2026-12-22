@@ -25,14 +25,14 @@ struct ConnectView: View {
     @State private var errorMessage: String?
     @FocusState private var isFocused: Bool
     #if DEBUG
-    @State private var cloudAddress = TallyCloud.url.absoluteString
+        @State private var cloudAddress = TallyCloud.url.absoluteString
     #endif
 
     private var cloud: URL {
         #if DEBUG
-        URL(string: cloudAddress) ?? TallyCloud.url
+            URL(string: cloudAddress) ?? TallyCloud.url
         #else
-        TallyCloud.url
+            TallyCloud.url
         #endif
     }
 
@@ -54,13 +54,19 @@ struct ConnectView: View {
                     .navigationBarTitleDisplayMode(.inline)
                 }
         }
-        .alert("Couldn’t Connect", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
+        .alert("Couldn’t Connect", isPresented: Binding { errorMessage != nil } set: {
+            if !$0 {
+                errorMessage = nil
+            }
+        }) {
             Button("OK") {}
         } message: {
             Text(errorMessage ?? "")
         }
         .onChange(of: invite, initial: true) { _, new in
-            if new != nil { path = [.join] }
+            if new != nil {
+                path = [.join]
+            }
         }
     }
 
@@ -90,10 +96,10 @@ struct ConnectView: View {
     private var emailPage: some View {
         page("What’s your email?", "We’ll email you a code to sign in. If you’re new, we’ll create your account.") {
             #if DEBUG
-            TextField("Server", text: $cloudAddress)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                TextField("Server", text: $cloudAddress)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             #endif
             TextField("Email", text: $email)
                 .textContentType(.emailAddress)
@@ -115,8 +121,12 @@ struct ConnectView: View {
                 .focused($isFocused)
                 .onChange(of: code) { _, new in
                     let digits = String(new.filter(\.isNumber).prefix(6))
-                    if digits != new { code = digits }
-                    if digits.count == 6 { signIn() }
+                    if digits != new {
+                        code = digits
+                    }
+                    if digits.count == 6 {
+                        signIn()
+                    }
                 }
             Button("Send a New Code", action: sendCode).disabled(isWorking)
         } action: {
@@ -220,7 +230,9 @@ struct ConnectView: View {
         run {
             try await TallyAPIClient(baseURL: cloud).requestOTP(email: email)
             code = ""
-            if path.last != .code { path.append(.code) }
+            if path.last != .code {
+                path.append(.code)
+            }
         }
     }
 
@@ -255,7 +267,9 @@ struct ConnectView: View {
         }
     }
 
-    private func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespaces).isEmpty }
+    private func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     private func join() {
         guard let link = invite else { return }
@@ -346,16 +360,22 @@ private struct CodeScanner: View {
 
         final class Coordinator: DataScannerViewControllerDelegate {
             let onFound: (String) -> Void
-            init(onFound: @escaping (String) -> Void) { self.onFound = onFound }
+            init(onFound: @escaping (String) -> Void) {
+                self.onFound = onFound
+            }
 
-            func dataScanner(_ scanner: DataScannerViewController, didAdd added: [RecognizedItem], allItems: [RecognizedItem]) {
-                for case .barcode(let code) in added {
-                    if let text = code.payloadStringValue { onFound(text) }
+            func dataScanner(_: DataScannerViewController, didAdd added: [RecognizedItem], allItems _: [RecognizedItem]) {
+                for case let .barcode(code) in added {
+                    if let text = code.payloadStringValue {
+                        onFound(text)
+                    }
                 }
             }
         }
 
-        func makeCoordinator() -> Coordinator { Coordinator(onFound: onFound) }
+        func makeCoordinator() -> Coordinator {
+            Coordinator(onFound: onFound)
+        }
 
         func makeUIViewController(context: Context) -> DataScannerViewController {
             let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
@@ -364,9 +384,9 @@ private struct CodeScanner: View {
             return scanner
         }
 
-        func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {}
+        func updateUIViewController(_: DataScannerViewController, context _: Context) {}
 
-        static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+        static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator _: Coordinator) {
             scanner.stopScanning()
         }
     }

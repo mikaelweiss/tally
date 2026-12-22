@@ -57,8 +57,8 @@ final class MobileStore {
 
     var workspaces: [Workspace] = []
     var currentWorkspace: Workspace?
-    var selectedDate: Date = Date()
-    var now: Date = Date()
+    var selectedDate: Date = .init()
+    var now: Date = .init()
 
     var clients: [Client] = []
     var projects: [Project] = []
@@ -78,6 +78,7 @@ final class MobileStore {
             updateReminders()
         }
     }
+
     var reminderMinutes = defaults.object(forKey: "reminderMinutes") as? Int ?? 240 {
         didSet {
             Self.defaults.set(reminderMinutes, forKey: "reminderMinutes")
@@ -92,18 +93,20 @@ final class MobileStore {
     private var serverSendsReminders = false
     private var clock: Timer?
 
-    var needsConnection: Bool { workspaces.isEmpty }
+    var needsConnection: Bool {
+        workspaces.isEmpty
+    }
 
     private init() {
-        let db: TallyDatabase
-        if let url = try? TallyDatabase.defaultAppSupportURL(appGroupID: Self.appGroupID),
-           let diskDB = try? TallyDatabase(path: url.path) {
-            db = diskDB
+        let db: TallyDatabase = if let url = try? TallyDatabase.defaultAppSupportURL(appGroupID: Self.appGroupID),
+                                   let diskDB = try? TallyDatabase(path: url.path)
+        {
+            diskDB
         } else {
-            db = try! TallyDatabase.inMemory()
+            try! TallyDatabase.inMemory()
         }
-        self.database = db
-        self.repo = WorkspaceRepository(db: db)
+        database = db
+        repo = WorkspaceRepository(db: db)
         reloadAll()
         clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -167,7 +170,9 @@ final class MobileStore {
     }
 
     /// Approving a week locks it.
-    func isWeekClosed(_ date: Date) -> Bool { timesheet(for: date)?.status == .approved }
+    func isWeekClosed(_ date: Date) -> Bool {
+        timesheet(for: date)?.status == .approved
+    }
 
     /// Where the week with this date is in the approval process. Nothing until it's first submitted.
     func timesheet(for date: Date) -> TimesheetWeek? {
@@ -310,10 +315,17 @@ final class MobileStore {
         selectWorkspace(ws)
     }
 
-    static var localCurrency: String { Locale.current.currency?.identifier ?? "USD" }
+    static var localCurrency: String {
+        Locale.current.currency?.identifier ?? "USD"
+    }
 
-    var currency: String { currentWorkspace?.defaultCurrency ?? "USD" }
-    var isAdmin: Bool { currentWorkspace?.currentRole == .admin }
+    var currency: String {
+        currentWorkspace?.defaultCurrency ?? "USD"
+    }
+
+    var isAdmin: Bool {
+        currentWorkspace?.currentRole == .admin
+    }
 
     /// Changes clients, projects, or tasks for everyone in the workspace.
     func change(_ operation: (WorkspaceCatalog) async throws -> Void) async throws {
@@ -334,7 +346,8 @@ final class MobileStore {
         guard let ws = currentWorkspace,
               let urlStr = ws.serverURL,
               let url = URL(string: urlStr),
-              let token = MobileKeychain.loadToken(forWorkspace: ws.id) else {
+              let token = MobileKeychain.loadToken(forWorkspace: ws.id)
+        else {
             return nil
         }
         return TallyAPIClient(baseURL: url, token: token)
@@ -364,7 +377,9 @@ final class MobileStore {
         do {
             let notices = try await coord.syncNow()
             isOffline = false
-            if let first = notices.first { syncNotice = first }
+            if let first = notices.first {
+                syncNotice = first
+            }
             now = Date()
             reloadAll()
         } catch {
@@ -375,7 +390,7 @@ final class MobileStore {
     /// The relay only reaches TestFlight and App Store copies. Debug builds schedule their own reminders.
     static func registerForPush() {
         #if !DEBUG
-        UIApplication.shared.registerForRemoteNotifications()
+            UIApplication.shared.registerForRemoteNotifications()
         #endif
     }
 
@@ -389,7 +404,7 @@ final class MobileStore {
         guard let pushToken, let client = apiClientForCurrentWorkspace() else { return }
         let minutes = remindsAboutLongTimers ? reminderMinutes : -1
         Task {
-            serverSendsReminders = (try? await client.registerPushDevice(deviceToken: pushToken, forgottenTimerMinutes: minutes)) ?? false
+            serverSendsReminders = await (try? client.registerPushDevice(deviceToken: pushToken, forgottenTimerMinutes: minutes)) ?? false
             scheduleLocalReminder()
         }
     }
@@ -413,9 +428,11 @@ final class MobileStore {
 
     /// Asks for permission the first time reminders are turned on.
     func turnOnReminders() async -> Bool {
-        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        let granted = await (try? UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
         remindsAboutLongTimers = granted
-        if granted { Self.registerForPush() }
+        if granted {
+            Self.registerForPush()
+        }
         return granted
     }
 
@@ -437,7 +454,7 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
     nonisolated static let keepActionID = "KEEP_RUNNING"
     nonisolated static let categoryID = "FORGOTTEN_TIMER"
 
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let stopAction = UNNotificationAction(identifier: Self.stopActionID, title: "Stop Timer", options: [.destructive])
@@ -455,14 +472,14 @@ final class MobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificati
         return true
     }
 
-    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in
             MobileStore.shared.registerPushToken(deviceToken)
         }
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
+        _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
         let actionID = response.actionIdentifier

@@ -32,7 +32,9 @@ final class MainNavigation {
 
     /// Opens the day an entry is on and selects it.
     func show(_ entry: TimeEntryDetail, in store: AppStore) {
-        if let date = DateFormatting.parseYMD(entry.entry.entryDate) { store.selectDate(date) }
+        if let date = DateFormatting.parseYMD(entry.entry.entryDate) {
+            store.selectDate(date)
+        }
         timeLayout = .day
         selectedEntry = entry.id
         tab = .time
@@ -59,7 +61,9 @@ struct InvoiceDraft: Codable, Equatable {
         to = today
     }
 
-    private static func key(_ workspace: Workspace) -> String { "invoiceDraft.\(workspace.id)" }
+    private static func key(_ workspace: Workspace) -> String {
+        "invoiceDraft.\(workspace.id)"
+    }
 
     static func saved(for workspace: Workspace) -> InvoiceDraft? {
         UserDefaults.standard.data(forKey: key(workspace)).flatMap { try? JSONDecoder().decode(InvoiceDraft.self, from: $0) }

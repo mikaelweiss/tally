@@ -80,7 +80,9 @@ struct SettingsScreen: View {
             .alert("Notifications Are Off", isPresented: $isBlocked) {
                 Button("Cancel", role: .cancel) {}
                 Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        openURL(url)
+                    }
                 }
             } message: {
                 Text("Allow notifications for Tally in Settings to get reminders.")

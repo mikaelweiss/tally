@@ -27,20 +27,20 @@ private struct PrimaryButtonStyle: ViewModifier {
     }
 }
 
-extension View {
+public extension View {
     /// Fills a button for the main action. The system only fades the fill of a disabled button, which would leave it bright in dark mode.
-    public func primaryButtonStyle() -> some View {
+    func primaryButtonStyle() -> some View {
         modifier(PrimaryButtonStyle())
     }
 }
 
 #if os(macOS)
-extension View {
-    /// One shape and height for every button outside a toolbar. The system draws smaller sizes with square corners.
-    public func tallyButtons() -> some View {
-        buttonBorderShape(.capsule).controlSize(.large)
+    public extension View {
+        /// One shape and height for every button outside a toolbar. The system draws smaller sizes with square corners.
+        func tallyButtons() -> some View {
+            buttonBorderShape(.capsule).controlSize(.large)
+        }
     }
-}
 #endif
 
 /// The main action on a screen.
@@ -92,8 +92,8 @@ public struct EmptyMessage<Actions: View>: View {
     }
 }
 
-extension EmptyMessage where Actions == EmptyView {
-    public init(_ title: LocalizedStringKey, message: LocalizedStringKey) {
+public extension EmptyMessage where Actions == EmptyView {
+    init(_ title: LocalizedStringKey, message: LocalizedStringKey) {
         self.init(title, message: message) { EmptyView() }
     }
 }

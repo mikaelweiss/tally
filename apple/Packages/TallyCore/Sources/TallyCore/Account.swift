@@ -23,19 +23,19 @@ public struct Account: Decodable, Sendable {
     }
 }
 
-extension TallyAPIClient {
-    public func account() async throws -> Account {
-        try await request(method: "GET", path: "/api/v1/account", body: Optional<Int>.none)
+public extension TallyAPIClient {
+    func account() async throws -> Account {
+        try await request(method: "GET", path: "/api/v1/account", body: Int?.none)
     }
 
-    public func deleteAccount() async throws {
-        try await send("DELETE", "/api/v1/account", body: Optional<Int>.none)
+    func deleteAccount() async throws {
+        try await send("DELETE", "/api/v1/account", body: Int?.none)
     }
 }
 
-extension WorkspaceRepository {
+public extension WorkspaceRepository {
     /// Removes workspaces and everything in them from this device only.
-    public func forgetWorkspaces(_ ids: [String]) throws {
+    func forgetWorkspaces(_ ids: [String]) throws {
         try db.queue.write { _ = try Workspace.deleteAll($0, keys: ids) }
     }
 }

@@ -18,7 +18,9 @@ enum SSHDeployStep: Int, CaseIterable, Sendable {
 /// The server turned down the user name or SSH key.
 struct SSHSignInError: LocalizedError {
     let host: String
-    var errorDescription: String? { "Tally can’t sign in to \(host)." }
+    var errorDescription: String? {
+        "Tally can’t sign in to \(host)."
+    }
 }
 
 enum SSHDeployer {
@@ -26,7 +28,11 @@ enum SSHDeployer {
     /// sets up systemd --user (Linux) or launchd (macOS), and waits for /api/v1/health.
     static func deploy(config: SSHDeployConfig, progress: @Sendable (SSHDeployStep) -> Void) async throws -> URL {
         let isAccessingKey = config.keyFile?.startAccessingSecurityScopedResource() ?? false
-        defer { if isAccessingKey { config.keyFile?.stopAccessingSecurityScopedResource() } }
+        defer {
+            if isAccessingKey {
+                config.keyFile?.stopAccessingSecurityScopedResource()
+            }
+        }
         progress(.connect)
         let unameOut: String
         do {
@@ -43,7 +49,11 @@ enum SSHDeployer {
 
         progress(.copy)
         let (binaryURL, isUnpacked) = try await bundledServer(goos: goos, goarch: goarch, hostName: config.name)
-        defer { if isUnpacked { try? FileManager.default.removeItem(at: binaryURL) } }
+        defer {
+            if isUnpacked {
+                try? FileManager.default.removeItem(at: binaryURL)
+            }
+        }
         _ = try await runSSH(config: config, command: "mkdir -p ~/.local/bin ~/.local/share/tally")
         // Linux won't write over a program that's running, so the new one is moved into place.
         try await runSCP(config: config, localPath: binaryURL.path, remotePath: "~/.local/bin/tally-server.new")
@@ -111,7 +121,7 @@ enum SSHDeployer {
 
         progress(.check)
         let api = TallyAPIClient(baseURL: url)
-        for _ in 0..<10 {
+        for _ in 0 ..< 10 {
             if let health = try? await api.health(), health.ok {
                 return url
             }
@@ -155,10 +165,10 @@ enum SSHDeployer {
             "-o", "ConnectTimeout=10",
         ]
         #if MAC_APP_STORE
-        // The sandbox blocks ~/.ssh, so Tally skips the person's SSH settings and keeps its own list of known servers.
-        let knownHosts = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "Tally/known_hosts")
-        args.append(contentsOf: ["-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=\(knownHosts.path)"])
+            // The sandbox blocks ~/.ssh, so Tally skips the person's SSH settings and keeps its own list of known servers.
+            let knownHosts = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appending(path: "Tally/known_hosts")
+            args.append(contentsOf: ["-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=\(knownHosts.path)"])
         #endif
         if let key = config.keyFile {
             args.append(contentsOf: ["-i", key.path])

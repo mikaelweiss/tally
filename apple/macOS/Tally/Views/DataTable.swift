@@ -44,7 +44,9 @@ struct DataTable<Item: Identifiable>: View {
         /// Two lines, with a thin line between.
         case tall
 
-        var height: CGFloat { self == .short ? 40 : 64 }
+        var height: CGFloat {
+            self == .short ? 40 : 64
+        }
     }
 
     private let items: [Item]
@@ -183,13 +185,23 @@ struct DataTable<Item: Identifiable>: View {
                     .onChanged { drag in
                         let start = widthsBeforeDrag ?? widths
                         widthsBeforeDrag = start
-                        func current(_ column: DataColumn<Item>) -> CGFloat? { column.width.map { start[column.id] ?? $0 } }
+                        func current(_ column: DataColumn<Item>) -> CGFloat? {
+                            column.width.map { start[column.id] ?? $0 }
+                        }
                         let narrowest: CGFloat = 52
                         var move = drag.translation.width
-                        if let width = current(left) { move = max(move, narrowest - width) }
-                        if let width = current(right) { move = min(move, width - narrowest) }
-                        if let width = current(left) { widths[left.id] = width + move }
-                        if let width = current(right) { widths[right.id] = width - move }
+                        if let width = current(left) {
+                            move = max(move, narrowest - width)
+                        }
+                        if let width = current(right) {
+                            move = min(move, width - narrowest)
+                        }
+                        if let width = current(left) {
+                            widths[left.id] = width + move
+                        }
+                        if let width = current(right) {
+                            widths[right.id] = width - move
+                        }
                     }
                     .onEnded { _ in
                         widthsBeforeDrag = nil
@@ -203,7 +215,9 @@ struct DataTable<Item: Identifiable>: View {
     private func loadWidths() {
         for part in savedWidths.split(separator: ",") {
             let parts = part.split(separator: ":")
-            if parts.count == 2, let width = Double(parts[1]) { widths[String(parts[0])] = width }
+            if parts.count == 2, let width = Double(parts[1]) {
+                widths[String(parts[0])] = width
+            }
         }
     }
 }

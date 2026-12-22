@@ -57,12 +57,12 @@ extension WorkspaceRepository {
     /// Approving a week locks all seven days, including the empty ones.
     static func requireOpenWeek(_ db: Database, workspaceID: String, memberID: String, date: String) throws {
         let isApproved = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS (
-                SELECT 1 FROM timesheet_weeks
-                WHERE workspace_id = ? AND member_id = ? AND status = 'approved'
-                  AND ? BETWEEN week_start_date AND date(week_start_date, '+6 days')
-            )
-            """, arguments: [workspaceID, memberID, date]) ?? false
+        SELECT EXISTS (
+            SELECT 1 FROM timesheet_weeks
+            WHERE workspace_id = ? AND member_id = ? AND status = 'approved'
+              AND ? BETWEEN week_start_date AND date(week_start_date, '+6 days')
+        )
+        """, arguments: [workspaceID, memberID, date]) ?? false
         if isApproved {
             throw TallyUserError("That week was already approved. An admin can withdraw the approval.")
         }
@@ -96,7 +96,9 @@ extension WorkspaceRepository {
             entry.billableRateCents = rates.billableCents
             entry.costRateCents = rates.costCents
             try entry.update(db)
-            if enqueue { try Self.enqueueEntry(db, entry, at: nowStr) }
+            if enqueue {
+                try Self.enqueueEntry(db, entry, at: nowStr)
+            }
 
             let existing = try TimeSegment
                 .filter(Column("time_entry_id") == entryID && Column("deleted_at") == nil)
@@ -144,11 +146,15 @@ extension WorkspaceRepository {
             }
             if let moved = result.movedIdleSegment {
                 try moved.insert(db)
-                if enqueue { try Self.enqueueSegment(db, moved, at: nowStr) }
+                if enqueue {
+                    try Self.enqueueSegment(db, moved, at: nowStr)
+                }
             }
             if let continued = result.replacementRunningSegment {
                 try continued.insert(db)
-                if enqueue { try Self.enqueueStart(db, continued, at: nowStr) }
+                if enqueue {
+                    try Self.enqueueStart(db, continued, at: nowStr)
+                }
             }
         }
     }
@@ -156,13 +162,13 @@ extension WorkspaceRepository {
     /// Places a typed duration on the clock: ending now for today, or from 9 AM on any other day.
     static func finishedSegment(minutes: Int64, on entryDate: String, entry: TimeEntry, now: Date) -> TimeSegment {
         let length = Double(minutes * 60)
-        let start: Date
-        if entryDate != DateFormatting.ymd(now),
-           let day = DateFormatting.parseYMD(entryDate),
-           let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) {
-            start = morning
+        let start: Date = if entryDate != DateFormatting.ymd(now),
+                             let day = DateFormatting.parseYMD(entryDate),
+                             let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day)
+        {
+            morning
         } else {
-            start = now.addingTimeInterval(-length)
+            now.addingTimeInterval(-length)
         }
         return TimeSegment(
             workspaceID: entry.workspaceID,

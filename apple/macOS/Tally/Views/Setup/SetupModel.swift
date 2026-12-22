@@ -51,16 +51,23 @@ final class SetupModel {
     var otherAddress = ""
     var userName = NSUserName()
     #if MAC_APP_STORE
-    var keyFile = SSHKeyBookmark.savedKey
-    var hasSignInKey: Bool { keyFile != nil }
+        var keyFile = SSHKeyBookmark.savedKey
+        var hasSignInKey: Bool {
+            keyFile != nil
+        }
     #else
-    var keyPath = ""
-    var hasSignInKey: Bool { true }
-    private var keyFile: URL? { keyPath.isEmpty ? nil : URL(filePath: keyPath) }
+        var keyPath = ""
+        var hasSignInKey: Bool {
+            true
+        }
+
+        private var keyFile: URL? {
+            keyPath.isEmpty ? nil : URL(filePath: keyPath)
+        }
     #endif
 
     #if DEBUG
-    var cloudAddress = TallyCloud.url.absoluteString
+        var cloudAddress = TallyCloud.url.absoluteString
     #endif
 
     private var hasChosenHost = false
@@ -77,11 +84,18 @@ final class SetupModel {
         } else {
             path = [.welcome]
         }
-        if let invite { open(invite) }
+        if let invite {
+            open(invite)
+        }
     }
 
-    var step: Step { path.last ?? .welcome }
-    var canGoBack: Bool { path.count > 1 && !isWorking }
+    var step: Step {
+        path.last ?? .welcome
+    }
+
+    var canGoBack: Bool {
+        path.count > 1 && !isWorking
+    }
 
     var places: [Place] {
         purpose == .newWorkspace ? Place.allCases : [.cloud, .server]
@@ -97,9 +111,9 @@ final class SetupModel {
 
     private var cloudServer: URL? {
         #if DEBUG
-        URL(string: cloudAddress.trimmingCharacters(in: .whitespaces))
+            URL(string: cloudAddress.trimmingCharacters(in: .whitespaces))
         #else
-        TallyCloud.url
+            TallyCloud.url
         #endif
     }
 
@@ -129,16 +143,18 @@ final class SetupModel {
         case .server:
             discovery.startDiscovery()
             #if !MAC_APP_STORE
-            keyPath = discovery.sshKeys.first?.path ?? ""
+                keyPath = discovery.sshKeys.first?.path ?? ""
             #endif
             go(.server)
         }
     }
 
     #if MAC_APP_STORE
-    func chooseKey() {
-        if let key = SSHKeyBookmark.choose() { keyFile = key }
-    }
+        func chooseKey() {
+            if let key = SSHKeyBookmark.choose() {
+                keyFile = key
+            }
+        }
     #endif
 
     func chooseHost(_ id: DiscoveredHost.ID?) {
@@ -148,7 +164,9 @@ final class SetupModel {
 
     /// Starts on the first computer found, until someone picks one.
     func suggestHost() {
-        if !hasChosenHost { selectedHost = discovery.hosts.first?.id }
+        if !hasChosenHost {
+            selectedHost = discovery.hosts.first?.id
+        }
     }
 
     func sendCode() {
@@ -156,7 +174,9 @@ final class SetupModel {
         run {
             try await TallyAPIClient(baseURL: server).requestOTP(email: self.email)
             self.code = ""
-            if self.step != .cloudCode { self.go(.cloudCode) }
+            if self.step != .cloudCode {
+                self.go(.cloudCode)
+            }
         }
     }
 
@@ -164,7 +184,7 @@ final class SetupModel {
         guard let server = cloudServer else { return }
         run {
             let session = try await TallyAPIClient(baseURL: server).verifyOTP(email: self.email, code: self.code, displayName: self.yourName)
-            if case .move(let workspace) = self.purpose {
+            if case let .move(workspace) = self.purpose {
                 try await self.store.move(workspace, to: server, mode: .cloud, token: session.token)
                 self.onFinish()
                 return
@@ -196,7 +216,7 @@ final class SetupModel {
                     Task { @MainActor in self.installStep = step }
                 }
                 guard !Task.isCancelled else { return }
-                if case .move(let workspace) = purpose {
+                if case let .move(workspace) = purpose {
                     let account = try await TallyAPIClient(baseURL: url).bootstrap(displayName: yourName, workspaceName: workspace.name)
                     try await store.move(workspace, to: url, mode: .selfHosted, token: account.token)
                     onFinish()
@@ -232,14 +252,14 @@ final class SetupModel {
             switch self.destination {
             case .thisMac:
                 try self.store.completeLocalOnboarding(ownerName: name, workspaceName: business, clientName: client, projectName: project, hourlyRateCents: rate)
-            case .cloud(let server, let token):
+            case let .cloud(server, token):
                 let created = try await TallyAPIClient(baseURL: server, token: token).createWorkspace(name: business, ownerName: name)
                 try await self.store.connectRemoteWorkspace(
                     id: created.id, name: business, mode: .cloud, serverURL: server.absoluteString,
                     memberID: created.memberID, role: created.role, token: token
                 )
                 try await self.store.change { try await $0.addStarterWork(client: client, project: project, hourlyRateCents: rate) }
-            case .server(let server):
+            case let .server(server):
                 let account = try await TallyAPIClient(baseURL: server).bootstrap(displayName: name, workspaceName: business)
                 try await self.store.connectRemoteWorkspace(
                     id: account.workspaceID, name: business, mode: .selfHosted, serverURL: server.absoluteString,

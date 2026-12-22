@@ -6,7 +6,9 @@ public struct TimerQuestion {
     public struct Choice: Identifiable {
         public let title: String
         public let action: () -> Void
-        public var id: String { title }
+        public var id: String {
+            title
+        }
     }
 
     public let title: String
@@ -41,11 +43,15 @@ public struct TimerQuestion {
     }
 }
 
-extension View {
-    public func asks(_ question: Binding<TimerQuestion?>) -> some View {
+public extension View {
+    func asks(_ question: Binding<TimerQuestion?>) -> some View {
         alert(
             question.wrappedValue?.title ?? "",
-            isPresented: Binding { question.wrappedValue != nil } set: { if !$0 { question.wrappedValue = nil } },
+            isPresented: Binding { question.wrappedValue != nil } set: {
+                if !$0 {
+                    question.wrappedValue = nil
+                }
+            },
             presenting: question.wrappedValue
         ) { asked in
             ForEach(asked.choices) { Button($0.title, action: $0.action) }

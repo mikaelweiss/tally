@@ -30,7 +30,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let navigation = MainNavigation()
 
-    var isVisible: Bool { window != nil }
+    var isVisible: Bool {
+        window != nil
+    }
 
     /// Opens New Entry on the selected day.
     func showNewEntry() {
@@ -39,7 +41,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(_ tab: MainTab? = nil) {
-        if let tab { navigation.tab = tab }
+        if let tab {
+            navigation.tab = tab
+        }
         if let existing = window {
             DockPresence.show(existing)
             return
@@ -63,15 +67,17 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         win.minSize = NSSize(width: 860, height: 540)
         win.setFrameAutosaveName("TallyMain")
         win.contentView = hosting
-        if !win.setFrameUsingName("TallyMain") { win.center() }
+        if !win.setFrameUsingName("TallyMain") {
+            win.center()
+        }
         win.isReleasedWhenClosed = false
         win.delegate = self
 
-        self.window = win
+        window = win
         DockPresence.show(win)
     }
 
-    func windowWillClose(_ notification: Notification) {
+    func windowWillClose(_: Notification) {
         window = nil
         DockPresence.windowClosed()
     }
@@ -83,11 +89,15 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: SetupModel?
 
-    var isVisible: Bool { window != nil }
+    var isVisible: Bool {
+        window != nil
+    }
 
     func show(purpose: SetupModel.Purpose = .newWorkspace, invite: InviteLink? = nil) {
         if let existing = window {
-            if let invite { model?.open(invite) }
+            if let invite {
+                model?.open(invite)
+            }
             DockPresence.show(existing)
             return
         }
@@ -111,11 +121,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         win.delegate = self
 
         self.model = model
-        self.window = win
+        window = win
         DockPresence.show(win)
     }
 
-    func windowWillClose(_ notification: Notification) {
+    func windowWillClose(_: Notification) {
         window = nil
         model = nil
         DockPresence.windowClosed()
@@ -127,7 +137,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
 
-    var isVisible: Bool { window != nil }
+    var isVisible: Bool {
+        window != nil
+    }
 
     func show() {
         if let existing = window {
@@ -151,7 +163,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         DockPresence.show(win)
     }
 
-    func windowWillClose(_ notification: Notification) {
+    func windowWillClose(_: Notification) {
         window = nil
         DockPresence.windowClosed()
     }
@@ -181,7 +193,7 @@ final class IdleAlertWindowController: NSObject {
         p.contentView = NSHostingView(rootView: view)
         p.center()
         p.isReleasedWhenClosed = false
-        self.panel = p
+        panel = p
         p.makeKeyAndOrderFront(nil)
     }
 

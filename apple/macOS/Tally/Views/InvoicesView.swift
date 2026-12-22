@@ -65,7 +65,7 @@ struct InvoicesView: View {
                     } onDiscard: {
                         path = []
                     }
-                case .invoice(let id):
+                case let .invoice(id):
                     if let invoice = store.invoices.first(where: { $0.id == id }) {
                         InvoiceDetailView(invoice: invoice)
                     }
@@ -98,16 +98,22 @@ struct InvoicesView: View {
                 }
             }
         } primaryAction: { ids in
-            if let id = ids.first { path = [.invoice(id)] }
+            if let id = ids.first {
+                path = [.invoice(id)]
+            }
         }
-        .confirmVoid($voiding) { invoice in changes.run(store, { try await $0.voidInvoice(invoice.id) }) }
+        .confirmVoid($voiding) { invoice in changes.run(store) { try await $0.voidInvoice(invoice.id) } }
         .changeErrors(changes)
     }
 }
 
-extension View {
-    fileprivate func confirmVoid(_ invoice: Binding<Invoice?>, perform: @escaping (Invoice) -> Void) -> some View {
-        confirmationDialog("Void \(invoice.wrappedValue?.invoiceNumber ?? "")?", isPresented: Binding { invoice.wrappedValue != nil } set: { if !$0 { invoice.wrappedValue = nil } }, presenting: invoice.wrappedValue) { invoice in
+private extension View {
+    func confirmVoid(_ invoice: Binding<Invoice?>, perform: @escaping (Invoice) -> Void) -> some View {
+        confirmationDialog("Void \(invoice.wrappedValue?.invoiceNumber ?? "")?", isPresented: Binding { invoice.wrappedValue != nil } set: {
+            if !$0 {
+                invoice.wrappedValue = nil
+            }
+        }, presenting: invoice.wrappedValue) { invoice in
             Button("Void Invoice", role: .destructive) { perform(invoice) }
         } message: { _ in
             Text("You can bill its time again, but you can’t undo this.")
@@ -188,7 +194,7 @@ struct InvoiceDetailView: View {
         .navigationTitle(invoice.invoiceNumber)
         .navigationSubtitle(store.clientName(invoice.clientID))
         .changeErrors(changes)
-        .confirmVoid($voiding) { invoice in changes.run(store, { try await $0.voidInvoice(invoice.id) }) }
+        .confirmVoid($voiding) { invoice in changes.run(store) { try await $0.voidInvoice(invoice.id) } }
         .toolbar {
             if invoice.status != .void {
                 ToolbarItem(placement: .primaryAction) {
@@ -230,7 +236,7 @@ struct InvoiceDetailView: View {
     }
 
     private func setStatus(_ status: InvoiceStatus) {
-        changes.run(store, { try await $0.setInvoice(invoice.id, status: status) })
+        changes.run(store) { try await $0.setInvoice(invoice.id, status: status) }
     }
 
     private func export(toMail: Bool) {
@@ -283,9 +289,13 @@ struct NewInvoiceView: View {
         Binding { draft } set: { new in
             guard new != draft else { return }
             var new = new
-            if new.clientID != draft.clientID, let client = store.client(new.clientID) { new.rounding = client.defaultRounding }
+            if new.clientID != draft.clientID, let client = store.client(new.clientID) {
+                new.rounding = client.defaultRounding
+            }
             draft = new
-            if let workspace = store.currentWorkspace { new.save(for: workspace) }
+            if let workspace = store.currentWorkspace {
+                new.save(for: workspace)
+            }
         }
     }
 
@@ -366,7 +376,9 @@ struct NewInvoiceView: View {
     }
 
     private func forget() {
-        if let workspace = store.currentWorkspace { InvoiceDraft.discard(for: workspace) }
+        if let workspace = store.currentWorkspace {
+            InvoiceDraft.discard(for: workspace)
+        }
     }
 }
 
@@ -390,9 +402,13 @@ private struct InvoiceWebView: NSViewRepresentable {
 
     final class Coordinator { var loaded = "" }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
-    func makeNSView(context: Context) -> FittingWebView { FittingWebView() }
+    func makeNSView(context _: Context) -> FittingWebView {
+        FittingWebView()
+    }
 
     func updateNSView(_ view: FittingWebView, context: Context) {
         guard context.coordinator.loaded != html else { return }
@@ -405,6 +421,8 @@ private struct InvoiceWebView: NSViewRepresentable {
 private final class FittingWebView: WKWebView {
     override func layout() {
         super.layout()
-        if bounds.width > 0 { pageZoom = bounds.width / 612 }
+        if bounds.width > 0 {
+            pageZoom = bounds.width / 612
+        }
     }
 }

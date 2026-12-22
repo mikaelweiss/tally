@@ -52,7 +52,7 @@ public final class AccountDeletion {
 
     fileprivate var title: String {
         switch step {
-        case .confirm(let account) where !account.email.isEmpty: String(localized: "Delete the account for \(account.email)?")
+        case let .confirm(account) where !account.email.isEmpty: String(localized: "Delete the account for \(account.email)?")
         case .confirm: String(localized: "Delete your account?")
         case .needsAdmin: String(localized: "Choose Another Admin First")
         case .failed, nil: String(localized: "Couldn’t Delete Account")
@@ -61,16 +61,16 @@ public final class AccountDeletion {
 
     fileprivate var message: String {
         switch step {
-        case .confirm(let account):
+        case let .confirm(account):
             let deleted = account.names(.deleted), kept = account.names(.kept)
             return [
                 deleted.isEmpty ? nil : String(localized: "\(list(deleted)) will be deleted, with all its time and invoices."),
                 kept.isEmpty ? nil : String(localized: "Your hours stay in \(list(kept)), without your name."),
                 String(localized: "You can’t undo this."),
             ].compactMap(\.self).joined(separator: " ")
-        case .needsAdmin(let teams):
+        case let .needsAdmin(teams):
             return String(localized: "You’re the only admin of \(list(teams)). In Tally for Mac, make someone else an admin, then delete your account.")
-        case .failed(let reason): return reason
+        case let .failed(reason): return reason
         case nil: return ""
         }
     }
@@ -80,10 +80,14 @@ public final class AccountDeletion {
     }
 }
 
-extension View {
-    public func deletesAccount(_ deletion: AccountDeletion) -> some View {
-        alert(deletion.title, isPresented: Binding { deletion.step != nil } set: { if !$0 { deletion.step = nil } }, presenting: deletion.step) { step in
-            if case .confirm(let account) = step {
+public extension View {
+    func deletesAccount(_ deletion: AccountDeletion) -> some View {
+        alert(deletion.title, isPresented: Binding { deletion.step != nil } set: {
+            if !$0 {
+                deletion.step = nil
+            }
+        }, presenting: deletion.step) { step in
+            if case let .confirm(account) = step {
                 Button("Delete Account", role: .destructive) { deletion.delete(account) }
                 Button("Cancel", role: .cancel) {}
             } else {

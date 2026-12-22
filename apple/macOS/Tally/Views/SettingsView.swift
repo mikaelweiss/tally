@@ -9,7 +9,9 @@ struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general, business, workspaces
 
-        var id: Self { self }
+        var id: Self {
+            self
+        }
 
         var title: String {
             switch self {
@@ -23,8 +25,13 @@ struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage("settingsPane") private var saved = Pane.general
 
-    private var panes: [Pane] { Pane.allCases.filter { $0 != .business || (store.isAdmin && store.currentWorkspace != nil) } }
-    private var pane: Pane { panes.contains(saved) ? saved : .general }
+    private var panes: [Pane] {
+        Pane.allCases.filter { $0 != .business || (store.isAdmin && store.currentWorkspace != nil) }
+    }
+
+    private var pane: Pane {
+        panes.contains(saved) ? saved : .general
+    }
 
     var body: some View {
         Group {
@@ -62,11 +69,11 @@ private struct SettingsPane<Content: View>: View {
     }
 }
 
-extension ChangeRunner {
-    fileprivate func save(_ workspace: Workspace, in store: AppStore, _ edit: (inout Workspace) -> Void) {
+private extension ChangeRunner {
+    func save(_ workspace: Workspace, in store: AppStore, _ edit: (inout Workspace) -> Void) {
         var new = workspace
         edit(&new)
-        run(store, { [new] in try await $0.save(settings: new) })
+        run(store) { [new] in try await $0.save(settings: new) }
     }
 }
 
@@ -137,7 +144,9 @@ struct BusinessSettings: View {
             SavingField(title: "Business name", value: profile.companyName) { text in
                 guard !text.isEmpty else { return }
                 save(workspace) {
-                    if $0.name == profile.companyName { $0.name = text }
+                    if $0.name == profile.companyName {
+                        $0.name = text
+                    }
                     $0.businessProfile.companyName = text
                 }
             }
@@ -149,7 +158,9 @@ struct BusinessSettings: View {
             CurrencyPicker(selection: Binding { workspace.defaultCurrency } set: { code in save(workspace) { $0.defaultCurrency = code } })
             SavingField(title: "Number prefix", value: workspace.invoicePrefix) { text in save(workspace) { $0.invoicePrefix = text } }
             SavingField(title: "Next number", value: String(format: "%04d", workspace.nextInvoiceNumber)) { text in
-                if let number = Int(text), number > 0 { save(workspace) { $0.nextInvoiceNumber = number } }
+                if let number = Int(text), number > 0 {
+                    save(workspace) { $0.nextInvoiceNumber = number }
+                }
             }
         }
     }
@@ -202,7 +213,9 @@ struct WorkspaceSettings: View {
             Button("Delete Account…", role: .destructive) {
                 deletion.ask(store.apiClient(for: workspace)) { account in
                     store.forget(account)
-                    if store.needsOnboarding { SetupWindowController.shared.show() }
+                    if store.needsOnboarding {
+                        SetupWindowController.shared.show()
+                    }
                 }
             }
             .disabled(deletion.isWorking)

@@ -10,12 +10,12 @@ public struct ReportLine: Sendable, Equatable, Identifiable {
     public var isBillable: Bool
 }
 
-extension ReportSummary {
-    public func byProject(asOf now: Date = Date()) -> [ReportLine] {
+public extension ReportSummary {
+    func byProject(asOf now: Date = Date()) -> [ReportLine] {
         lines(asOf: now) { ($0.entry.projectID, $0.projectName, $0.clientName) }
     }
 
-    public func byPerson(asOf now: Date = Date()) -> [ReportLine] {
+    func byPerson(asOf now: Date = Date()) -> [ReportLine] {
         lines(asOf: now) { ($0.entry.memberID, $0.memberName, "") }
     }
 
@@ -42,13 +42,15 @@ public struct WeekProject: Sendable, Equatable, Identifiable {
     public var clientName: String
     /// Minutes for each of the seven days.
     public var minutes: [Int64]
-    public var total: Int64 { minutes.reduce(0, +) }
+    public var total: Int64 {
+        minutes.reduce(0, +)
+    }
 }
 
-extension WorkspaceRepository {
-    public func weekByProject(workspaceID: String, memberID: String, weekStart: Date, asOf now: Date = Date()) throws -> [WeekProject] {
+public extension WorkspaceRepository {
+    func weekByProject(workspaceID: String, memberID: String, weekStart: Date, asOf now: Date = Date()) throws -> [WeekProject] {
         let calendar = Calendar.current
-        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }.map { DateFormatting.ymd($0) }
+        let days = (0 ..< 7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }.map { DateFormatting.ymd($0) }
         guard let first = days.first, let last = days.last else { return [] }
         var found: [String: WeekProject] = [:]
         for detail in try entries(workspaceID: workspaceID, fromDate: first, toDate: last, memberID: memberID) {
@@ -73,7 +75,7 @@ public enum Percent {
     }
 
     public static func format(bps: Int64) -> String {
-        "\((Double(bps) / 100).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))))%"
+        "\((Double(bps) / 100).formatted(.number.precision(.fractionLength(0 ... 2)).locale(Locale(identifier: "en_US"))))%"
     }
 }
 

@@ -50,19 +50,21 @@ struct TallyWidgetEntry: TimelineEntry {
     var todayMinutes: Int64 = 0
     var days: [DayTotal] = []
 
-    var weekMinutes: Int64 { days.reduce(0) { $0 + $1.minutes } }
+    var weekMinutes: Int64 {
+        days.reduce(0) { $0 + $1.minutes }
+    }
 }
 
 struct TallyTimelineProvider: TimelineProvider {
-    func placeholder(in context: Context) -> TallyWidgetEntry {
+    func placeholder(in _: Context) -> TallyWidgetEntry {
         TallyWidgetEntry(date: .now, workspace: "Tally", timer: .init(project: "Brand & Web", client: "Northstar Labs", task: "Design", minutes: 72), todayMinutes: 287)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (TallyWidgetEntry) -> Void) {
+    func getSnapshot(in _: Context, completion: @escaping (TallyWidgetEntry) -> Void) {
         completion(entry(at: .now, from: Shared.load()))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<TallyWidgetEntry>) -> Void) {
+    func getTimeline(in _: Context, completion: @escaping (Timeline<TallyWidgetEntry>) -> Void) {
         let now = Date()
         let snapshot = Shared.load()
         guard snapshot?.timer != nil else {
@@ -71,7 +73,7 @@ struct TallyTimelineProvider: TimelineProvider {
             return
         }
         // One entry a minute keeps a running timer current without asking the system to reload each time.
-        let minutes = (0..<60).map { entry(at: now.addingTimeInterval(Double($0) * 60), from: snapshot) }
+        let minutes = (0 ..< 60).map { entry(at: now.addingTimeInterval(Double($0) * 60), from: snapshot) }
         completion(Timeline(entries: minutes, policy: .atEnd))
     }
 

@@ -38,13 +38,13 @@ public struct InvoicePreview: Sendable, Equatable {
     public var minutes: Int64
 }
 
-extension WorkspaceRepository {
+public extension WorkspaceRepository {
     /// What an invoice would contain. Time with a running timer waits for the next one.
-    public func previewInvoice(workspace: Workspace, options: InvoiceOptions) throws -> InvoicePreview {
+    func previewInvoice(workspace: Workspace, options: InvoiceOptions) throws -> InvoicePreview {
         guard let client = try listClients(workspaceID: workspace.id, includeArchived: true).first(where: { $0.id == options.clientID }) else {
             throw TallyUserError("Select a client before creating an invoice.")
         }
-        let projectIDs = Set(try listProjects(workspaceID: workspace.id, includeArchived: true).filter { $0.clientID == client.id }.map(\.id))
+        let projectIDs = try Set(listProjects(workspaceID: workspace.id, includeArchived: true).filter { $0.clientID == client.id }.map(\.id))
         let eligible = try entries(workspaceID: workspace.id, fromDate: options.fromDate, toDate: options.toDate).filter {
             $0.entry.billable && $0.entry.invoiceID == nil && $0.runningSegment == nil
                 && projectIDs.contains($0.entry.projectID) && $0.totalMinutes() > 0
@@ -79,7 +79,7 @@ extension WorkspaceRepository {
         )
     }
 
-    public func createLocalInvoice(workspace: Workspace, options: InvoiceOptions) throws -> Invoice {
+    func createLocalInvoice(workspace: Workspace, options: InvoiceOptions) throws -> Invoice {
         let current = try listWorkspaces().first { $0.id == workspace.id } ?? workspace
         let preview = try previewInvoice(workspace: current, options: options)
         guard !preview.entryIDs.isEmpty else {
@@ -90,7 +90,9 @@ extension WorkspaceRepository {
             ws.nextInvoiceNumber += 1
             try ws.update(db)
             try preview.invoice.insert(db)
-            for line in preview.lines { try line.insert(db) }
+            for line in preview.lines {
+                try line.insert(db)
+            }
             for id in preview.entryIDs {
                 try db.execute(
                     sql: "UPDATE time_entries SET invoice_id = ?, locked_reason = 'invoiced' WHERE id = ?",
@@ -101,17 +103,21 @@ extension WorkspaceRepository {
         return preview.invoice
     }
 
-    public func setLocalInvoiceStatus(invoiceID: String, status: InvoiceStatus, now: Date = Date()) throws {
+    func setLocalInvoiceStatus(invoiceID: String, status: InvoiceStatus, now: Date = Date()) throws {
         try db.queue.write { db in
             guard var invoice = try Invoice.fetchOne(db, key: invoiceID), invoice.status != .void else { return }
             invoice.status = status
-            if status == .sent { invoice.sentAt = DateFormatting.iso(now) }
-            if status == .paid { invoice.paidAt = DateFormatting.iso(now) }
+            if status == .sent {
+                invoice.sentAt = DateFormatting.iso(now)
+            }
+            if status == .paid {
+                invoice.paidAt = DateFormatting.iso(now)
+            }
             try invoice.update(db)
         }
     }
 
-    public func voidLocalInvoice(workspaceID: String, invoiceID: String) throws {
+    func voidLocalInvoice(workspaceID: String, invoiceID: String) throws {
         try db.queue.write { db in
             try db.execute(
                 sql: "UPDATE invoices SET status = 'void' WHERE id = ? AND workspace_id = ?",

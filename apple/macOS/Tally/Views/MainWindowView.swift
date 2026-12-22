@@ -5,7 +5,9 @@ import TallyUI
 enum MainTab: String, Hashable, CaseIterable, Identifiable {
     case time, reports, invoices, projects, team
 
-    var id: Self { self }
+    var id: Self {
+        self
+    }
 
     var title: LocalizedStringKey {
         switch self {
@@ -48,7 +50,9 @@ struct MainWindowView: View {
         Binding {
             tabs.contains(navigation.tab) ? navigation.tab : .time
         } set: { tab in
-            if let tab { navigation.tab = tab }
+            if let tab {
+                navigation.tab = tab
+            }
         }
     }
 
@@ -116,7 +120,11 @@ struct MainWindowView: View {
 
     /// A stack empties its path as it leaves the window, so only changes made while its section is open count.
     private func path(_ key: ReferenceWritableKeyPath<MainNavigation, [DetailRoute]>, in tab: MainTab) -> Binding<[DetailRoute]> {
-        Binding { navigation[keyPath: key] } set: { if navigation.tab == tab { navigation[keyPath: key] = $0 } }
+        Binding { navigation[keyPath: key] } set: {
+            if navigation.tab == tab {
+                navigation[keyPath: key] = $0
+            }
+        }
     }
 
     private func badge(for tab: MainTab) -> Int {
@@ -177,7 +185,9 @@ struct WorkspaceMenuItems: View {
         Picker("Workspace", selection: Binding {
             store.currentWorkspace?.id
         } set: { id in
-            if let workspace = store.workspaces.first(where: { $0.id == id }) { store.selectWorkspace(workspace) }
+            if let workspace = store.workspaces.first(where: { $0.id == id }) {
+                store.selectWorkspace(workspace)
+            }
         }) {
             ForEach(store.workspaces) { Text($0.name).tag(Optional($0.id)) }
         }

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
-import Testing
 @testable import TallyCore
+import Testing
 
 @Test func rateResolutionAndEffectiveCostRates() {
     let taskRate = RateResolver.resolveBillableRate(RateInput(

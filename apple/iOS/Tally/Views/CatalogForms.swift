@@ -13,20 +13,20 @@ enum CatalogForm: Identifiable, View {
         case .newClient: "client"
         case .newProject: "project"
         case .newTask: "task"
-        case .client(let client): client.id
-        case .project(let project): project.id
-        case .task(let task): task.id
+        case let .client(client): client.id
+        case let .project(project): project.id
+        case let .task(task): task.id
         }
     }
 
     var body: some View {
         switch self {
         case .newClient: ClientForm(client: nil)
-        case .client(let client): ClientForm(client: client)
-        case .newProject(let clientID): ProjectForm(project: nil, clientID: clientID)
-        case .project(let project): ProjectForm(project: project, clientID: project.clientID)
+        case let .client(client): ClientForm(client: client)
+        case let .newProject(clientID): ProjectForm(project: nil, clientID: clientID)
+        case let .project(project): ProjectForm(project: project, clientID: project.clientID)
         case .newTask: TaskForm(task: nil)
-        case .task(let task): TaskForm(task: task)
+        case let .task(task): TaskForm(task: task)
         }
     }
 }
@@ -64,7 +64,11 @@ private struct ClientForm: View {
                 CurrencyPicker(selection: $draft.currency)
             }
         }
-        .onAppear { if draft.currency.isEmpty { draft.currency = store.currency } }
+        .onAppear {
+            if draft.currency.isEmpty {
+                draft.currency = store.currency
+            }
+        }
     }
 }
 
@@ -81,7 +85,9 @@ private struct ProjectForm: View {
         _rate = State(initialValue: project?.hourlyRateCents)
     }
 
-    private var needsClient: Bool { project == nil && store.clients.isEmpty }
+    private var needsClient: Bool {
+        project == nil && store.clients.isEmpty
+    }
 
     var body: some View {
         FormScreen(
@@ -130,7 +136,11 @@ private struct ProjectForm: View {
                 }
             }
         }
-        .onAppear { if draft.clientID.isEmpty { draft.clientID = store.clients.first?.id ?? "" } }
+        .onAppear {
+            if draft.clientID.isEmpty {
+                draft.clientID = store.clients.first?.id ?? ""
+            }
+        }
     }
 }
 
@@ -206,7 +216,9 @@ private struct FormScreen<Fields: View>: View {
                                     Text("You won’t be able to track time to it. Time you already tracked stays, and you can restore it from Archived.")
                                 }
                         } footer: {
-                            if let archiveNote { Text(archiveNote).foregroundStyle(Color.tallySecondary) }
+                            if let archiveNote {
+                                Text(archiveNote).foregroundStyle(Color.tallySecondary)
+                            }
                         }
                     }
                 }
@@ -228,7 +240,11 @@ private struct FormScreen<Fields: View>: View {
                         .disabled(!isReady || isWorking)
                 }
             }
-            .alert("Couldn’t Save", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
+            .alert("Couldn’t Save", isPresented: Binding { errorMessage != nil } set: {
+                if !$0 {
+                    errorMessage = nil
+                }
+            }) {
                 Button("OK") {}
             } message: {
                 Text(errorMessage ?? "")
@@ -283,6 +299,11 @@ struct MoneyField: View {
 }
 
 private extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespaces) }
-    var isBlank: Bool { trimmed.isEmpty }
+    var trimmed: String {
+        trimmingCharacters(in: .whitespaces)
+    }
+
+    var isBlank: Bool {
+        trimmed.isEmpty
+    }
 }

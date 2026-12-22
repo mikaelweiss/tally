@@ -16,7 +16,8 @@ public struct InviteLink: Sendable, Equatable {
               parts.scheme == "tally", parts.host == "join",
               let code = parts.queryItems?.first(where: { $0.name == "code" })?.value, !code.isEmpty,
               let address = parts.queryItems?.first(where: { $0.name == "server" })?.value,
-              let server = URL(string: address), server.scheme == "http" || server.scheme == "https", server.host() != nil else {
+              let server = URL(string: address), server.scheme == "http" || server.scheme == "https", server.host() != nil
+        else {
             return nil
         }
         self.init(server: server, code: code)

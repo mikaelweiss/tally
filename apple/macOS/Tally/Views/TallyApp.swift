@@ -4,7 +4,7 @@ import TallyCore
 import TallyUI
 
 final class TallyAppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationDidFinishLaunching(_: Notification) {
         if AppStore.shared.needsOnboarding {
             SetupWindowController.shared.show()
         } else {
@@ -12,13 +12,13 @@ final class TallyAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
+    func application(_: NSApplication, open urls: [URL]) {
         if let invite = urls.lazy.compactMap({ InviteLink($0.absoluteString) }).first {
             SetupWindowController.shared.show(invite: invite)
         }
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows {
             if AppStore.shared.needsOnboarding {
                 SetupWindowController.shared.show()

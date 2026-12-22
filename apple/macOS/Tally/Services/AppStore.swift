@@ -14,8 +14,8 @@ final class AppStore {
 
     var workspaces: [Workspace] = []
     var currentWorkspace: Workspace?
-    var selectedDate: Date = Date()
-    var now: Date = Date()
+    var selectedDate: Date = .init()
+    var now: Date = .init()
 
     var clients: [Client] = []
     var projects: [Project] = []
@@ -46,15 +46,15 @@ final class AppStore {
     }
 
     private init() {
-        let db: TallyDatabase
-        if let url = try? Self.databaseURL(),
-           let diskDB = try? TallyDatabase(path: url.path) {
-            db = diskDB
+        let db: TallyDatabase = if let url = try? Self.databaseURL(),
+                                   let diskDB = try? TallyDatabase(path: url.path)
+        {
+            diskDB
         } else {
-            db = try! TallyDatabase.inMemory()
+            try! TallyDatabase.inMemory()
         }
-        self.database = db
-        self.repo = WorkspaceRepository(db: db)
+        database = db
+        repo = WorkspaceRepository(db: db)
         reloadAll()
         startClock()
         idleMonitor.start(appStore: self)
@@ -62,16 +62,24 @@ final class AppStore {
 
     private static func databaseURL() throws -> URL {
         #if DEBUG
-        if let folder = ProcessInfo.processInfo.environment["TALLY_DATA_DIR"] {
-            return URL(fileURLWithPath: folder).appendingPathComponent("tally.sqlite")
-        }
+            if let folder = ProcessInfo.processInfo.environment["TALLY_DATA_DIR"] {
+                return URL(fileURLWithPath: folder).appendingPathComponent("tally.sqlite")
+            }
         #endif
         return try TallyDatabase.defaultAppSupportURL()
     }
 
-    var isAdmin: Bool { currentWorkspace?.currentRole != .member }
-    var isShared: Bool { currentWorkspace.map { $0.connectionMode != .local } ?? false }
-    var currency: String { currentWorkspace?.defaultCurrency ?? "USD" }
+    var isAdmin: Bool {
+        currentWorkspace?.currentRole != .member
+    }
+
+    var isShared: Bool {
+        currentWorkspace.map { $0.connectionMode != .local } ?? false
+    }
+
+    var currency: String {
+        currentWorkspace?.defaultCurrency ?? "USD"
+    }
 
     var weekStart: Date {
         DateFormatting.weekStart(for: selectedDate, weekStartDay: currentWorkspace?.weekStartDay ?? 1)
@@ -108,7 +116,9 @@ final class AppStore {
         }
     }
 
-    func clientName(_ id: String) -> String { anyClient(id)?.name ?? "" }
+    func clientName(_ id: String) -> String {
+        anyClient(id)?.name ?? ""
+    }
 
     /// Everyone's hours so far this month for the entries that match.
     func monthHours(where matches: (TimeEntryDetail) -> Bool) -> String {
@@ -123,8 +133,13 @@ final class AppStore {
         return rows.reduce(0) { $0 + $1.total }
     }
 
-    func member(_ id: String) -> WorkspaceMember? { members.first { $0.id == id } }
-    func client(_ id: String) -> Client? { clients.first { $0.id == id } }
+    func member(_ id: String) -> WorkspaceMember? {
+        members.first { $0.id == id }
+    }
+
+    func client(_ id: String) -> Client? {
+        clients.first { $0.id == id }
+    }
 
     private func startClock() {
         tickTimer?.invalidate()
@@ -338,13 +353,16 @@ final class AppStore {
         reloadAll()
     }
 
-    func apiClientForCurrentWorkspace() -> TallyAPIClient? { currentWorkspace.flatMap(apiClient) }
+    func apiClientForCurrentWorkspace() -> TallyAPIClient? {
+        currentWorkspace.flatMap(apiClient)
+    }
 
     func apiClient(for ws: Workspace) -> TallyAPIClient? {
         guard ws.connectionMode != .local,
               let urlStr = ws.serverURL,
               let url = URL(string: urlStr),
-              let token = KeychainStore.loadToken(forWorkspace: ws.id) else {
+              let token = KeychainStore.loadToken(forWorkspace: ws.id)
+        else {
             return nil
         }
         return TallyAPIClient(baseURL: url, token: token)

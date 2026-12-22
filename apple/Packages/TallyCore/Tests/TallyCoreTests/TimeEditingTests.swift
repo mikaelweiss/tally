@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
-import Testing
 @testable import TallyCore
+import Testing
 
 private struct Studio {
     let db: TallyDatabase
@@ -61,7 +61,7 @@ private struct Studio {
     try s.db.queue.write { _ = try PendingMutation.deleteAll($0) }
 
     let start = Date(timeIntervalSince1970: 1_796_740_000)
-    var edit = TimeEntryEdit(try s.entry(entry.id))
+    var edit = try TimeEntryEdit(s.entry(entry.id))
     edit.notes = "Homepage"
     edit.nonBillable = true
     edit.spans = [TimeSpanEdit(start: start, end: start.addingTimeInterval(45 * 60))]
@@ -123,8 +123,8 @@ func nonsenseDurationsAreRefused(text: String) {
     #expect(TimeMath.parseMinutes(text) == nil)
 }
 
-@Test func inviteLinksSurviveSharingAndRefuseOtherURLs() {
-    let link = InviteLink(server: URL(string: "http://100.84.12.7:8080")!, code: "K7QM-2F9X")
+@Test func inviteLinksSurviveSharingAndRefuseOtherURLs() throws {
+    let link = try InviteLink(server: #require(URL(string: "http://100.84.12.7:8080")), code: "K7QM-2F9X")
     #expect(InviteLink(" \(link.url.absoluteString)\n") == link)
     #expect(InviteLink("https://example.com/join?server=https://a.b&code=1") == nil)
     #expect(InviteLink("tally://join?server=file:///etc/passwd&code=1") == nil)
@@ -132,8 +132,8 @@ func nonsenseDurationsAreRefused(text: String) {
 }
 
 @Test func printedInvoicesShowTheirLinesAndEscapeWhatPeopleType() {
-    let invoice = Invoice(workspaceID: "w", clientID: "c", invoiceNumber: "INV-0042", issueDate: "2026-12-01", dueDate: "2026-12-31", subtotalCents: 506000, totalCents: 506000, notes: "Thanks!")
-    let line = InvoiceLineItem(workspaceID: "w", invoiceID: invoice.id, sortOrder: 0, description: "App: Design\nHomepage", quantityMinutes: 1815, unitRateCents: 14000, amountCents: 423500)
+    let invoice = Invoice(workspaceID: "w", clientID: "c", invoiceNumber: "INV-0042", issueDate: "2026-12-01", dueDate: "2026-12-31", subtotalCents: 506_000, totalCents: 506_000, notes: "Thanks!")
+    let line = InvoiceLineItem(workspaceID: "w", invoiceID: invoice.id, sortOrder: 0, description: "App: Design\nHomepage", quantityMinutes: 1815, unitRateCents: 14000, amountCents: 423_500)
     let html = ExportRenderer.renderInvoiceHTML(
         invoice: invoice, lines: [line], client: Client(workspaceID: "w", name: "<b>Smith & Co</b>"),
         business: BusinessProfile(companyName: "Weiss Solutions", email: "billing@example.com")
@@ -188,7 +188,7 @@ func percentagesRefuseAnythingElse(text: String) {
     try s.db.queue.write { try week.update($0) }
     #expect(throws: TallyUserError.self) { try add("2026-12-13") }
     let later = try add("2026-12-14")
-    var edit = TimeEntryEdit(try s.entry(later.id))
+    var edit = try TimeEntryEdit(s.entry(later.id))
     edit.entryDate = "2026-12-07"
     #expect(throws: TallyUserError.self) { try s.repo.updateEntry(workspace: s.ws, entryID: later.id, edit: edit) }
 }

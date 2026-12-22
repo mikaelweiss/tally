@@ -23,14 +23,18 @@ struct TallyMobileApp: App {
             .foregroundStyle(Color.tallyText)
             .onOpenURL { invite = InviteLink($0.absoluteString) }
             .task(id: scenePhase == .active ? store.currentWorkspace?.id : nil) {
-                if scenePhase == .active { await store.followChanges() }
+                if scenePhase == .active {
+                    await store.followChanges()
+                }
             }
         }
     }
 }
 
 extension InviteLink: @retroactive Identifiable {
-    public var id: String { code }
+    public var id: String {
+        code
+    }
 }
 
 struct MainView: View {
@@ -47,7 +51,11 @@ struct MainView: View {
             Tab(value: .settings) { SettingsScreen() } label: { label("Settings", .settings, isSelected: screen == .settings) }
         }
         .tint(.tallyText)
-        .alert("Not Saved", isPresented: Binding { store.syncNotice != nil } set: { if !$0 { store.syncNotice = nil } }) {
+        .alert("Not Saved", isPresented: Binding { store.syncNotice != nil } set: {
+            if !$0 {
+                store.syncNotice = nil
+            }
+        }) {
             Button("OK") {}
         } message: {
             Text(store.syncNotice ?? "")

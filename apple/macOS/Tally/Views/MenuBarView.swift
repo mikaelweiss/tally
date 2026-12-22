@@ -110,7 +110,9 @@ struct MenuBarView: View {
             ForEach(store.weekDays) { day in
                 let isSelected = day.dateString == DateFormatting.ymd(store.selectedDate)
                 Button {
-                    if let date = DateFormatting.parseYMD(day.dateString) { store.selectDate(date) }
+                    if let date = DateFormatting.parseYMD(day.dateString) {
+                        store.selectDate(date)
+                    }
                 } label: {
                     VStack(spacing: 2) {
                         Text(day.shortLabel.prefix(1))
@@ -172,7 +174,7 @@ struct MenuBarView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(detail.projectName)
                     .font(.system(size: 13, weight: .semibold))
-                Text([detail.clientName, detail.taskName, detail.entry.lock?.label].compactMap { $0 }.joined(separator: " · "))
+                Text([detail.clientName, detail.taskName, detail.entry.lock?.label].compactMap(\.self).joined(separator: " · "))
                     .font(.system(size: 12))
                     .foregroundStyle(Color.tallySecondary)
             }
@@ -326,7 +328,9 @@ private struct QuickEntryForm: View {
             onClose()
             MainWindowController.shared.showNewEntry()
         }
-        if question == nil { start(on: Date()) }
+        if question == nil {
+            start(on: Date())
+        }
     }
 
     private func start(on day: Date) {

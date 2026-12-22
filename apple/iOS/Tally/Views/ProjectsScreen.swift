@@ -112,7 +112,9 @@ struct ProjectsScreen: View {
 
     private func start(_ project: Project) {
         guard let task = store.mostRecentEntry?.entry.taskID ?? store.tasks.first?.id else {
-            if store.isAdmin { form = .newTask }
+            if store.isAdmin {
+                form = .newTask
+            }
             return
         }
         store.selectDate(Date())
@@ -185,7 +187,11 @@ private struct ArchivedScreen: View {
         .background(Color.tallyGrouped)
         .navigationTitle("Archived")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Couldn’t Restore", isPresented: Binding { errorMessage != nil } set: { if !$0 { errorMessage = nil } }) {
+        .alert("Couldn’t Restore", isPresented: Binding { errorMessage != nil } set: {
+            if !$0 {
+                errorMessage = nil
+            }
+        }) {
             Button("OK") {}
         } message: {
             Text(errorMessage ?? "")
@@ -196,7 +202,9 @@ private struct ArchivedScreen: View {
         HStack {
             VStack(alignment: .leading) {
                 Text(name)
-                if let detail { Text(detail).font(.subheadline).foregroundStyle(Color.tallySecondary) }
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(Color.tallySecondary)
+                }
             }
             Spacer()
             Button("Restore") {

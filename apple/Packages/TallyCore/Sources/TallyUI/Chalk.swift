@@ -5,7 +5,9 @@ public struct ChalkIcon: View {
     public enum Drawing: String, Sendable {
         case time, reports, invoices, projects, team, settings
 
-        fileprivate var asset: String { self == .time ? "tally-small" : "nav-\(rawValue)" }
+        fileprivate var asset: String {
+            self == .time ? "tally-small" : "nav-\(rawValue)"
+        }
     }
 
     private let drawing: Drawing
@@ -101,19 +103,26 @@ private struct MarkGroupView: View {
     let height: CGFloat
     let tint: Color
 
-    // The artwork is drawn on a 52 by 40 board with 5.5 of margin for the slash, and marks 10.5 apart.
-    private var scale: CGFloat { height / 40 }
-    private var inkWidth: CGFloat { group.count >= 4 ? 41 : CGFloat(group.count - 1) * 10.5 + 9.6 }
+    /// The artwork is drawn on a 52 by 40 board with 5.5 of margin for the slash, and marks 10.5 apart.
+    private var scale: CGFloat {
+        height / 40
+    }
+
+    private var inkWidth: CGFloat {
+        group.count >= 4 ? 41 : CGFloat(group.count - 1) * 10.5 + 9.6
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(1...group.count, id: \.self) { index in
+            ForEach(1 ... group.count, id: \.self) { index in
                 let drawn = index == group.count ? max(0.12, group.lastFraction) : 1
                 ZStack {
-                    if drawn < 1 { mark(index).opacity(0.3) }
-                    mark(index).mask(alignment: index == 5 ? .leading : .bottom) {
+                    if drawn < 1 {
+                        mark(index).opacity(0.3)
+                    }
+                    mark(index).mask(alignment : index == 5 ? .leading : .bottom) {
                         Rectangle().frame(
-                            width: index == 5 ? 52 * scale * drawn : nil,
+                            width: index == 5 ? 52 * scale * drawn: nil,
                             height: index == 5 ? nil : height * drawn
                         )
                     }
@@ -130,7 +139,9 @@ private struct MarkGroupView: View {
         let image = ChalkImage("mark-\(index)").frame(width: 52 * scale, height: height)
         return ZStack {
             image
-            if height < 30 { image.offset(x: index == 5 ? 0 : 0.5, y: index == 5 ? 0.5 : 0) }
+            if height < 30 {
+                image.offset(x: index == 5 ? 0 : 0.5, y: index == 5 ? 0.5 : 0)
+            }
         }
     }
 }
@@ -151,58 +162,60 @@ struct ChalkImage: View {
 }
 
 #if os(macOS)
-extension NSImage {
-    /// The menu bar symbol. macOS tints it to match the menu bar.
-    @MainActor public static let tallyMenuBar: NSImage = {
-        let size = NSSize(width: 20, height: 15)
-        let image = NSImage(size: size, flipped: false) { rect in
-            for name in ["tally-small", "tally-small-tint"] {
-                Bundle.module.image(forResource: name)?.draw(in: rect)
+    @MainActor
+    public extension NSImage {
+        /// The menu bar symbol. macOS tints it to match the menu bar.
+        static let tallyMenuBar: NSImage = {
+            let size = NSSize(width: 20, height: 15)
+            let image = NSImage(size: size, flipped: false) { rect in
+                for name in ["tally-small", "tally-small-tint"] {
+                    Bundle.module.image(forResource: name)?.draw(in: rect)
+                }
+                return true
             }
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = "Tally"
-        return image
-    }()
-}
+            image.isTemplate = true
+            image.accessibilityDescription = "Tally"
+            return image
+        }()
+    }
 #endif
 
 #if os(iOS)
-extension ChalkIcon {
-    /// A tab bar can only show images, so the selected one is drawn with its color already in place.
-    @MainActor public static func tabImage(_ drawing: Drawing, isSelected: Bool, scheme: ColorScheme) -> Image {
-        let renderer = ImageRenderer(
-            content: ChalkIcon(drawing, size: 24, tint: isSelected ? .tallyAccent : nil)
-                .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
-                .environment(\.colorScheme, scheme)
-        )
-        renderer.scale = 3
-        guard let image = renderer.uiImage else { return Image(systemName: "circle") }
-        return Image(uiImage: image.withRenderingMode(isSelected ? .alwaysOriginal : .alwaysTemplate))
-    }
-}
-
-/// The app icon, for screens inside the app.
-public struct AppIconDrawing: View {
-    private let size: CGFloat
-
-    public init(size: CGFloat) {
-        self.size = size
-    }
-
-    public var body: some View {
-        ZStack {
-            ChalkImage("tally-large").foregroundStyle(Color(light: 0xF5F8FC, dark: 0xF5F8FC))
-            ChalkImage("tally-large-tint").foregroundStyle(Color(light: 0x8CC4FF, dark: 0x8CC4FF))
+    @MainActor
+    public extension ChalkIcon {
+        /// A tab bar can only show images, so the selected one is drawn with its color already in place.
+        static func tabImage(_ drawing: Drawing, isSelected: Bool, scheme: ColorScheme) -> Image {
+            let renderer = ImageRenderer(
+                content: ChalkIcon(drawing, size: 24, tint: isSelected ? .tallyAccent : nil)
+                    .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
+                    .environment(\.colorScheme, scheme)
+            )
+            renderer.scale = 3
+            guard let image = renderer.uiImage else { return Image(systemName: "circle") }
+            return Image(uiImage: image.withRenderingMode(isSelected ? .alwaysOriginal : .alwaysTemplate))
         }
-        .frame(width: size * 0.72)
-        .frame(width: size, height: size)
-        .background(
-            LinearGradient(colors: [Color(light: 0x2A5B99, dark: 0x2A5B99), Color(light: 0x173356, dark: 0x173356)], startPoint: .top, endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
-        )
-        .accessibilityHidden(true)
     }
-}
+
+    /// The app icon, for screens inside the app.
+    public struct AppIconDrawing: View {
+        private let size: CGFloat
+
+        public init(size: CGFloat) {
+            self.size = size
+        }
+
+        public var body: some View {
+            ZStack {
+                ChalkImage("tally-large").foregroundStyle(Color(light: 0xF5F8FC, dark: 0xF5F8FC))
+                ChalkImage("tally-large-tint").foregroundStyle(Color(light: 0x8CC4FF, dark: 0x8CC4FF))
+            }
+            .frame(width: size * 0.72)
+            .frame(width: size, height: size)
+            .background(
+                LinearGradient(colors: [Color(light: 0x2A5B99, dark: 0x2A5B99), Color(light: 0x173356, dark: 0x173356)], startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
+            )
+            .accessibilityHidden(true)
+        }
+    }
 #endif

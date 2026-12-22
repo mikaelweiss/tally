@@ -20,11 +20,15 @@ struct SavingField: View {
             .focused($isFocused)
             .onSubmit(save)
             .onChange(of: isFocused) { _, focused in
-                if !focused { save() }
+                if !focused {
+                    save()
+                }
             }
             .onChange(of: value, initial: true) { _, new in
                 sent = nil
-                if !isFocused { draft = new }
+                if !isFocused {
+                    draft = new
+                }
             }
             .onDisappear(perform: save)
     }
@@ -54,7 +58,7 @@ struct NumberField: View {
         func format(_ value: Int64) -> String {
             switch self {
             case .percent: Percent.format(bps: value)
-            case .money(let currency): DateFormatting.formatCurrency(cents: value, currency: currency)
+            case let .money(currency): DateFormatting.formatCurrency(cents: value, currency: currency)
             }
         }
     }
@@ -86,10 +90,14 @@ struct NumberField: View {
                 }
             }
             .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
+                if !focused {
+                    commit()
+                }
             }
             .onChange(of: value, initial: true) { _, new in
-                if !isFocused { draft = new.map(kind.format) ?? "" }
+                if !isFocused {
+                    draft = new.map(kind.format) ?? ""
+                }
             }
     }
 
@@ -111,7 +119,9 @@ struct SavingMoneyField: View {
     /// What was last saved, until `cents` catches up.
     @State private var sent: Int64?
 
-    private var shown: Int64? { prompt != nil && cents == 0 ? nil : cents }
+    private var shown: Int64? {
+        prompt != nil && cents == 0 ? nil : cents
+    }
 
     var body: some View {
         NumberField(title: title, kind: .money(currency: currency), value: $value, prompt: prompt, onCommit: save)
@@ -209,14 +219,18 @@ private struct TypedField: View {
             .frame(width: width, height: 26)
             .onSubmit(commit)
             .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
+                if !focused {
+                    commit()
+                }
             }
             .onChange(of: value, initial: true) { draft = format(value) }
             .onDisappear(perform: commit)
     }
 
     private func commit() {
-        if draft != format(value), let new = parse(draft) { value = new }
+        if draft != format(value), let new = parse(draft) {
+            value = new
+        }
         draft = format(value)
     }
 }
@@ -248,7 +262,11 @@ final class ChangeRunner {
 
 extension View {
     func changeErrors(_ runner: ChangeRunner) -> some View {
-        alert("Couldn’t Save", isPresented: Binding { runner.errorMessage != nil } set: { if !$0 { runner.errorMessage = nil } }) {
+        alert("Couldn’t Save", isPresented: Binding { runner.errorMessage != nil } set: {
+            if !$0 {
+                runner.errorMessage = nil
+            }
+        }) {
             Button("OK") {}
         } message: {
             Text(runner.errorMessage ?? "")
@@ -264,7 +282,11 @@ extension View {
     }
 
     func confirmDelete(_ entry: Binding<TimeEntryDetail?>, perform: @escaping (TimeEntryDetail) -> Void) -> some View {
-        confirmationDialog("Delete this entry?", isPresented: Binding { entry.wrappedValue != nil } set: { if !$0 { entry.wrappedValue = nil } }, presenting: entry.wrappedValue) { detail in
+        confirmationDialog("Delete this entry?", isPresented: Binding { entry.wrappedValue != nil } set: {
+            if !$0 {
+                entry.wrappedValue = nil
+            }
+        }, presenting: entry.wrappedValue) { detail in
             Button("Delete", role: .destructive) { perform(detail) }
         } message: { detail in
             Text("\(TimeMath.formatHM(minutes: detail.totalMinutes())) on \(detail.projectName) will be deleted. You can’t undo this.")
@@ -302,7 +324,7 @@ struct FormSection<Rows: View, Accessory: View>: View {
         case (nil, nil): Section { roomyRows }
         case (let title?, nil): Section { roomyRows } header: { header(title) }
         case (nil, let note?): Section { roomyRows } footer: { footer(note) }
-        case (let title?, let note?): Section { roomyRows } header: { header(title) } footer: { footer(note) }
+        case let (title?, note?): Section { roomyRows } header: { header(title) } footer: { footer(note) }
         }
     }
 
@@ -440,13 +462,18 @@ private struct SystemHighlightRemover: NSViewRepresentable {
         }
 
         private static func table(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
+            if let table = view as? NSTableView {
+                return table
+            }
             return view.subviews.lazy.compactMap(table).first
         }
     }
 
-    func makeNSView(context: Context) -> Finder { Finder() }
-    func updateNSView(_ view: Finder, context: Context) {}
+    func makeNSView(context _: Context) -> Finder {
+        Finder()
+    }
+
+    func updateNSView(_: Finder, context _: Context) {}
 }
 
 /// Two or more choices that fill the width, in the neutral colors the toolbar uses.

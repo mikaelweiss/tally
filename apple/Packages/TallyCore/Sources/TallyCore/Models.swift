@@ -153,7 +153,8 @@ public struct Workspace: Codable, Sendable, Equatable, Identifiable, FetchableRe
     public var businessProfile: BusinessProfile {
         get {
             guard let data = businessProfileJSON.data(using: .utf8),
-                  let decoded = try? JSONDecoder().decode(BusinessProfile.self, from: data) else {
+                  let decoded = try? JSONDecoder().decode(BusinessProfile.self, from: data)
+            else {
                 return BusinessProfile(companyName: name)
             }
             return decoded
@@ -557,11 +558,15 @@ public struct TimeEntry: Codable, Sendable, Equatable, Identifiable, FetchableRe
     public var syncSeq: Int64
     public var deletedAt: String?
 
-    public var isLocked: Bool { lock != nil }
+    public var isLocked: Bool {
+        lock != nil
+    }
 
     /// Why this time can't change.
     public var lock: TimeLock? {
-        if invoiceID != nil || lockedReason == .invoiced { return .invoiced }
+        if invoiceID != nil || lockedReason == .invoiced {
+            return .invoiced
+        }
         return lockedReason == .none ? nil : .approved
     }
 

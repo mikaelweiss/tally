@@ -64,7 +64,7 @@ struct TeamView: View {
                         }
                     }
                     .navigationDestination(for: DetailRoute.self) { route in
-                        if case .week(let id) = route, let week = store.timesheetWeeks.first(where: { $0.id == id }) {
+                        if case let .week(id) = route, let week = store.timesheetWeeks.first(where: { $0.id == id }) {
                             ReviewWeekView(week: week) { path = [] }
                         }
                     }
@@ -73,7 +73,11 @@ struct TeamView: View {
         }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .changeErrors(changes)
-        .confirmationDialog("Remove \(removing?.displayName ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { member in
+        .confirmationDialog("Remove \(removing?.displayName ?? "")?", isPresented: Binding { removing != nil } set: {
+            if !$0 {
+                removing = nil
+            }
+        }, presenting: removing) { member in
             Button("Remove", role: .destructive) { setActive(member, false) }
         } message: { _ in
             Text("They’ll lose access right away. Their time stays in your reports.")
@@ -81,7 +85,9 @@ struct TeamView: View {
         .onAppear { selection = selection ?? store.members.first?.id }
     }
 
-    private func isYou(_ member: WorkspaceMember) -> Bool { member.id == store.currentWorkspace?.currentMemberID }
+    private func isYou(_ member: WorkspaceMember) -> Bool {
+        member.id == store.currentWorkspace?.currentMemberID
+    }
 
     @ViewBuilder
     private func accessButton(_ member: WorkspaceMember) -> some View {
@@ -95,7 +101,7 @@ struct TeamView: View {
     private func setActive(_ member: WorkspaceMember, _ isActive: Bool) {
         var new = member
         new.active = isActive
-        changes.run(store, { [new] in try await $0.save(new) })
+        changes.run(store) { [new] in try await $0.save(new) }
     }
 
     private var people: some View {
@@ -114,7 +120,9 @@ struct TeamView: View {
             .contentShape(Rectangle())
             .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
             .contextMenu {
-                if !isYou(member) { accessButton(member) }
+                if !isYou(member) {
+                    accessButton(member)
+                }
             }
             .listRowSeparator(.hidden)
             .quietSelection(member.id == selection)
@@ -193,7 +201,9 @@ private struct MemberDetail: View {
     let changes: ChangeRunner
     @State private var isAddingRate = false
 
-    private var isYou: Bool { member.id == store.currentWorkspace?.currentMemberID }
+    private var isYou: Bool {
+        member.id == store.currentWorkspace?.currentMemberID
+    }
 
     private var rates: [MemberCostRate] {
         guard let ws = store.currentWorkspace else { return [] }
@@ -203,7 +213,7 @@ private struct MemberDetail: View {
     private func save(_ edit: (inout WorkspaceMember) -> Void) {
         var new = member
         edit(&new)
-        changes.run(store, { try await $0.save(new) })
+        changes.run(store) { try await $0.save(new) }
     }
 
     var body: some View {
@@ -217,7 +227,9 @@ private struct MemberDetail: View {
             Form {
                 FormSection(note: "Members see only their own time and the projects they’re on. They never see rates or invoices.") {
                     SavingField(title: "Name", value: member.displayName) { text in
-                        if !text.isEmpty { save { $0.displayName = text } }
+                        if !text.isEmpty {
+                            save { $0.displayName = text }
+                        }
                     }
                     if isYou {
                         LabeledContent("Role", value: member.role == .admin ? String(localized: "Admin") : String(localized: "Member"))
@@ -263,14 +275,15 @@ private struct MemberDetail: View {
     }
 
     private func saveCost(_ cents: Int64, from date: String) {
-        changes.run(store, { try await $0.addCostRate(memberID: member.id, cents: cents, from: date) })
+        changes.run(store) { try await $0.addCostRate(memberID: member.id, cents: cents, from: date) }
     }
 
     private func period(_ index: Int, in rates: [MemberCostRate]) -> String {
         let isFirst = rates[index].effectiveFrom <= MemberCostRate.always
         let start = DateFormatting.long(rates[index].effectiveFrom)
         guard index > 0, let next = DateFormatting.parseYMD(rates[index - 1].effectiveFrom),
-              let end = Calendar.current.date(byAdding: .day, value: -1, to: next).map({ DateFormatting.long(DateFormatting.ymd($0)) }) else {
+              let end = Calendar.current.date(byAdding: .day, value: -1, to: next).map({ DateFormatting.long(DateFormatting.ymd($0)) })
+        else {
             return isFirst ? String(localized: "Cost rate") : String(localized: "Since \(start)")
         }
         return isFirst ? String(localized: "Until \(end)") : String(localized: "\(start) to \(end)")
@@ -377,7 +390,9 @@ struct InviteSheet: View {
             link = InviteLink(server: server, code: invite.code)
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { errorMessage = error.localizedDescription }
+            if !Task.isCancelled {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -397,13 +412,15 @@ struct ReviewWeekView: View {
     @State private var isReturning = false
     @State private var note = ""
 
-    private var start: Date { DateFormatting.parseYMD(week.weekStartDate) ?? Date() }
+    private var start: Date {
+        DateFormatting.parseYMD(week.weekStartDate) ?? Date()
+    }
 
     var body: some View {
         let rows = (try? store.repo.weekByProject(workspaceID: week.workspaceID, memberID: week.memberID, weekStart: start, asOf: store.now)) ?? []
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                ForEach(0..<7, id: \.self) { day in
+                ForEach(0 ..< 7, id: \.self) { day in
                     let date = Calendar.current.date(byAdding: .day, value: day, to: start) ?? start
                     let minutes = rows.reduce(Int64(0)) { $0 + $1.minutes[day] }
                     VStack(alignment: .leading, spacing: 6) {

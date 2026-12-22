@@ -12,7 +12,9 @@ struct ProjectsView: View {
 
     private enum NewSheet: Identifiable {
         case client, project, task
-        var id: Self { self }
+        var id: Self {
+            self
+        }
     }
 
     @Environment(AppStore.self) private var store
@@ -76,24 +78,32 @@ struct ProjectsView: View {
             }
         }
         .changeErrors(changes)
-        .confirmArchive(archiving.flatMap(name) ?? "", isPresented: Binding { archiving != nil } set: { if !$0 { archiving = nil } }) { [archiving] in
-            if let archiving { archive(archiving) }
+        .confirmArchive(archiving.flatMap(name) ?? "", isPresented: Binding { archiving != nil } set: {
+            if !$0 {
+                archiving = nil
+            }
+        }) { [archiving] in
+            if let archiving {
+                archive(archiving)
+            }
         }
         .onAppear {
-            if selection == nil { selection = store.projects.first.map { .project($0.id) } ?? store.clients.first.map { .client($0.id) } }
+            if selection == nil {
+                selection = store.projects.first.map { .project($0.id) } ?? store.clients.first.map { .client($0.id) }
+            }
         }
     }
 
     private func name(_ item: Selection) -> String? {
         switch item {
-        case .client(let id): store.client(id)?.name
-        case .project(let id): store.projects.first { $0.id == id }?.name
+        case let .client(id): store.client(id)?.name
+        case let .project(id): store.projects.first { $0.id == id }?.name
         }
     }
 
     @ViewBuilder
     private func archiveButton(_ item: Selection) -> some View {
-        if case .client(let id) = item, store.projects.contains(where: { $0.clientID == id }) {
+        if case let .client(id) = item, store.projects.contains(where: { $0.clientID == id }) {
             Button("Archive…") {}
                 .disabled(true)
             Text("Archive this client’s projects first.")
@@ -104,21 +114,21 @@ struct ProjectsView: View {
 
     private func archive(_ item: Selection) {
         switch item {
-        case .client(let id):
+        case let .client(id):
             guard var client = store.client(id) else { return }
             client.archived = true
-            changes.run(store, { [client] in try await $0.save(client) })
-        case .project(let id):
+            changes.run(store) { [client] in try await $0.save(client) }
+        case let .project(id):
             guard var project = store.projects.first(where: { $0.id == id }) else { return }
             project.archived = true
-            changes.run(store, { [project] in try await $0.save(project) })
+            changes.run(store) { [project] in try await $0.save(project) }
         }
     }
 
     private var selectedClientID: Client.ID? {
         switch selection {
-        case .client(let id): id
-        case .project(let id): store.projects.first { $0.id == id }?.clientID
+        case let .client(id): id
+        case let .project(id): store.projects.first { $0.id == id }?.clientID
         case nil: nil
         }
     }
@@ -154,13 +164,13 @@ struct ProjectsView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
-        case .project(let id):
+        case let .project(id):
             if let project = store.projects.first(where: { $0.id == id }) {
                 ProjectDetail(project: project, changes: changes).id(id)
             } else {
                 Color.clear
             }
-        case .client(let id):
+        case let .client(id):
             if let client = store.client(id) {
                 ClientDetail(client: client, changes: changes) { selection = .project($0) }.id(id)
             } else {
@@ -174,9 +184,13 @@ struct ProjectsView: View {
     private var tasks: some View {
         DataTable("tasks", items: store.tasks, selection: $selectedTask, columns: [
             DataColumn("name", "Task", sortedBy: \.name) { task in
-                SavingField(title: "Name", value: task.name) { name in if !name.isEmpty { save(task) { $0.name = name } } }
-                    .textFieldStyle(.plain)
-                    .fontWeight(.semibold)
+                SavingField(title: "Name", value: task.name) {
+                    name in if !name.isEmpty {
+                        save(task) { $0.name = name }
+                    }
+                }
+                .textFieldStyle(.plain)
+                .fontWeight(.semibold)
             },
             DataColumn("rate", "Default rate", width: 130, alignment: .trailing, sortedBy: \.defaultHourlyRateCents) { task in
                 SavingMoneyField(title: "Default rate", cents: task.defaultHourlyRateCents, currency: store.currency, prompt: "Project rate") { cents in
@@ -198,15 +212,21 @@ struct ProjectsView: View {
                 Button("Archive…") { archivingTask = task }
             }
         }
-        .confirmArchive(archivingTask?.name ?? "", isPresented: Binding { archivingTask != nil } set: { if !$0 { archivingTask = nil } }) { [archivingTask] in
-            if let archivingTask { save(archivingTask) { $0.archived = true } }
+        .confirmArchive(archivingTask?.name ?? "", isPresented: Binding { archivingTask != nil } set: {
+            if !$0 {
+                archivingTask = nil
+            }
+        }) { [archivingTask] in
+            if let archivingTask {
+                save(archivingTask) { $0.archived = true }
+            }
         }
     }
 
     private func save(_ task: TaskItem, _ edit: (inout TaskItem) -> Void) {
         var new = task
         edit(&new)
-        changes.run(store, { try await $0.save(new) })
+        changes.run(store) { try await $0.save(new) }
     }
 }
 
@@ -272,7 +292,9 @@ private struct ArchivedList: View {
     private func row(_ name: String, detail: String? = nil, restore: @escaping @MainActor (WorkspaceCatalog) async throws -> Void) -> some View {
         HStack {
             Text(name).fontWeight(.semibold)
-            if let detail { Text(detail).foregroundStyle(Color.tallySecondary) }
+            if let detail {
+                Text(detail).foregroundStyle(Color.tallySecondary)
+            }
             Spacer()
             Button("Restore") { changes.run(store, restore) }
                 .tallyButtons()
@@ -284,9 +306,9 @@ private struct ArchivedList: View {
     }
 }
 
-extension View {
+private extension View {
     /// Fills the row of a sidebar list, so a right-click works anywhere on it.
-    fileprivate func listCell(@ViewBuilder menu: () -> some View) -> some View {
+    func listCell(@ViewBuilder menu: () -> some View) -> some View {
         lineLimit(1)
             .padding(.horizontal, 2)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -322,7 +344,7 @@ private struct ProjectDetail: View {
     private func save(_ edit: (inout Project) -> Void) {
         var new = project
         edit(&new)
-        changes.run(store, { try await $0.save(new) })
+        changes.run(store) { try await $0.save(new) }
     }
 
     var body: some View {
@@ -331,7 +353,11 @@ private struct ProjectDetail: View {
             DetailHeader(title: project.name, subtitle: "\(store.clientName(project.clientID)) · \(store.monthHours { $0.entry.projectID == project.id }) this month")
             Form {
                 FormSection(note: "Rate changes apply to time you haven’t invoiced or approved.") {
-                    SavingField(title: "Name", value: project.name) { name in if !name.isEmpty { save { $0.name = name } } }
+                    SavingField(title: "Name", value: project.name) {
+                        name in if !name.isEmpty {
+                            save { $0.name = name }
+                        }
+                    }
                     Toggle("Billable", isOn: Binding { project.billable } set: { on in save { $0.billable = on } })
                     if project.billable {
                         Picker("Bill by", selection: Binding { project.rateMethod } set: { method in save { $0.rateMethod = method } }) {
@@ -352,11 +378,11 @@ private struct ProjectDetail: View {
                             let rate = override?.hourlyRateCents
                             if project.rateMethod == .task, isBillable {
                                 SavingMoneyField(title: task.name, cents: rate ?? task.defaultHourlyRateCents, currency: store.currency) { cents in
-                                    changes.run(store, { try await $0.setTask(task.id, on: project.id, billable: true, hourlyRateCents: cents) })
+                                    changes.run(store) { try await $0.setTask(task.id, on: project.id, billable: true, hourlyRateCents: cents) }
                                 }
                             }
                             Toggle(project.rateMethod == .task && isBillable ? "Billable" : task.name, isOn: Binding { isBillable } set: { on in
-                                changes.run(store, { try await $0.setTask(task.id, on: project.id, billable: on, hourlyRateCents: rate) })
+                                changes.run(store) { try await $0.setTask(task.id, on: project.id, billable: on, hourlyRateCents: rate) }
                             })
                         }
                     }
@@ -370,7 +396,7 @@ private struct ProjectDetail: View {
                                 Toggle(member.displayName, isOn: Binding {
                                     store.projectMembers.contains { $0.projectID == project.id && $0.memberID == member.id }
                                 } set: { on in
-                                    changes.run(store, { try await $0.setMember(member.id, on: project.id, assigned: on) })
+                                    changes.run(store) { try await $0.setMember(member.id, on: project.id, assigned: on) }
                                 })
                             }
                         }
@@ -392,7 +418,7 @@ private struct ClientDetail: View {
     private func save(_ edit: (inout Client) -> Void) {
         var new = client
         edit(&new)
-        changes.run(store, { try await $0.save(new) })
+        changes.run(store) { try await $0.save(new) }
     }
 
     var body: some View {
@@ -402,7 +428,11 @@ private struct ClientDetail: View {
             DetailHeader(title: client.name, subtitle: "\(projects.count == 1 ? "1 project" : "\(projects.count) projects") · \(store.monthHours { ids.contains($0.entry.projectID) }) this month")
             Form {
                 FormSection("Billing") {
-                    SavingField(title: "Name", value: client.name) { name in if !name.isEmpty { save { $0.name = name } } }
+                    SavingField(title: "Name", value: client.name) {
+                        name in if !name.isEmpty {
+                            save { $0.name = name }
+                        }
+                    }
                     SavingField(title: "Billing email", value: client.email, prompt: "Optional") { email in save { $0.email = email } }
                     SavingField(title: "Address", value: client.address, prompt: "Optional") { address in save { $0.address = address } }
                     CurrencyPicker(selection: Binding { client.currency } set: { code in save { $0.currency = code } })

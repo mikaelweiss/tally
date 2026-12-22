@@ -2,7 +2,10 @@ import Foundation
 import GRDB
 
 public struct TimeEntryDetail: Sendable, Equatable, Identifiable {
-    public var id: String { entry.id }
+    public var id: String {
+        entry.id
+    }
+
     public var entry: TimeEntry
     public var clientName: String
     public var projectName: String
@@ -28,15 +31,18 @@ public struct TimeEntryDetail: Sendable, Equatable, Identifiable {
     }
 }
 
-extension [TimeEntryDetail] {
+public extension [TimeEntryDetail] {
     /// The order entries were made in. Starting, stopping, and editing never move an entry.
-    public var inOrderMade: [TimeEntryDetail] {
+    var inOrderMade: [TimeEntryDetail] {
         sorted { a, b in (a.madeAt, a.id) < (b.madeAt, b.id) }
     }
 }
 
 public struct DayTotal: Sendable, Equatable, Identifiable {
-    public var id: String { dateString }
+    public var id: String {
+        dateString
+    }
+
     public var dateString: String
     public var shortLabel: String
     public var dayNumber: String
@@ -76,7 +82,9 @@ public enum DateFormatting {
     public static func parseISO(_ str: String) -> Date? {
         let f1 = ISO8601DateFormatter()
         f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f1.date(from: str) { return d }
+        if let d = f1.date(from: str) {
+            return d
+        }
         let f2 = ISO8601DateFormatter()
         f2.formatOptions = [.withInternetDateTime]
         return f2.date(from: str)
@@ -120,7 +128,9 @@ public struct WorkspaceRepository: Sendable {
         let nowStr = DateFormatting.iso(Date())
         let ownerMemberID = UUID().uuidString.lowercased()
         var profile = businessProfile
-        if profile.companyName.isEmpty { profile.companyName = name }
+        if profile.companyName.isEmpty {
+            profile.companyName = name
+        }
         var ws = Workspace(
             name: name,
             connectionMode: .local,
@@ -147,7 +157,9 @@ public struct WorkspaceRepository: Sendable {
                 TaskItem(workspaceID: ws.id, name: "Development", defaultBillable: true, defaultHourlyRateCents: initialHourlyRateCents),
                 TaskItem(workspaceID: ws.id, name: "Consulting", defaultBillable: true, defaultHourlyRateCents: initialHourlyRateCents),
             ]
-            for task in defaultTasks { try task.insert(db) }
+            for task in defaultTasks {
+                try task.insert(db)
+            }
 
             if let cName = initialClientName?.trimmingCharacters(in: .whitespacesAndNewlines), !cName.isEmpty {
                 let client = Client(workspaceID: ws.id, name: cName)
@@ -279,10 +291,10 @@ public struct WorkspaceRepository: Sendable {
                 req = req.filter(Column("member_id") == memberID)
             }
             let entries = try req.order(Column("entry_date").desc, Column("id").desc).fetchAll(db)
-            let clientsByID = Dictionary(uniqueKeysWithValues: try Client.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
-            let projectsByID = Dictionary(uniqueKeysWithValues: try Project.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
-            let tasksByID = Dictionary(uniqueKeysWithValues: try TaskItem.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
-            let membersByID = Dictionary(uniqueKeysWithValues: try WorkspaceMember.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
+            let clientsByID = try Dictionary(uniqueKeysWithValues: Client.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
+            let projectsByID = try Dictionary(uniqueKeysWithValues: Project.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
+            let tasksByID = try Dictionary(uniqueKeysWithValues: TaskItem.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
+            let membersByID = try Dictionary(uniqueKeysWithValues: WorkspaceMember.filter(Column("workspace_id") == workspaceID).fetchAll(db).map { ($0.id, $0) })
             let allSegs = try TimeSegment
                 .filter(Column("workspace_id") == workspaceID && Column("deleted_at") == nil)
                 .order(Column("started_at").asc)
@@ -310,13 +322,13 @@ public struct WorkspaceRepository: Sendable {
     public func activeTimer(workspaceID: String, memberID: String) throws -> TimeEntryDetail? {
         try db.queue.read { db in
             guard let runningSeg = try TimeSegment.fetchOne(db, sql: """
-                SELECT time_segments.* FROM time_segments
-                JOIN time_entries ON time_entries.id = time_segments.time_entry_id
-                WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
-                  AND time_entries.member_id = ? AND time_entries.deleted_at IS NULL
-                """, arguments: [workspaceID, memberID]),
-                  let entry = try TimeEntry.fetchOne(db, key: runningSeg.timeEntryID),
-                  entry.deletedAt == nil else {
+            SELECT time_segments.* FROM time_segments
+            JOIN time_entries ON time_entries.id = time_segments.time_entry_id
+            WHERE time_segments.workspace_id = ? AND time_segments.ended_at IS NULL AND time_segments.deleted_at IS NULL
+              AND time_entries.member_id = ? AND time_entries.deleted_at IS NULL
+            """, arguments: [workspaceID, memberID]),
+            let entry = try TimeEntry.fetchOne(db, key: runningSeg.timeEntryID),
+            entry.deletedAt == nil else {
                 return nil
             }
             let proj = try Project.fetchOne(db, key: entry.projectID)
@@ -352,7 +364,7 @@ public struct WorkspaceRepository: Sendable {
 
         var days: [DayTotal] = []
         var total: Int64 = 0
-        for offset in 0..<7 {
+        for offset in 0 ..< 7 {
             let d = cal.date(byAdding: .day, value: offset, to: start) ?? start
             let key = DateFormatting.ymd(d)
             let tracked = byDate[key] ?? []
@@ -405,7 +417,9 @@ public struct WorkspaceRepository: Sendable {
             if let mins = initialMinutes, mins > 0 {
                 let seg = Self.finishedSegment(minutes: mins, on: entryDate, entry: entry, now: now)
                 try seg.insert(db)
-                if enqueue { try Self.enqueueSegment(db, seg, at: nowStr) }
+                if enqueue {
+                    try Self.enqueueSegment(db, seg, at: nowStr)
+                }
             }
         }
 
@@ -479,11 +493,15 @@ public struct WorkspaceRepository: Sendable {
         asOf now: Date = Date()
     ) throws -> ReportSummary {
         let all = try entries(workspaceID: workspaceID, fromDate: fromDate, toDate: toDate, memberID: memberID)
-        let projectsByID = Dictionary(uniqueKeysWithValues: try listProjects(workspaceID: workspaceID, includeArchived: true).map { ($0.id, $0) })
+        let projectsByID = try Dictionary(uniqueKeysWithValues: listProjects(workspaceID: workspaceID, includeArchived: true).map { ($0.id, $0) })
 
         let filtered = all.filter { d in
-            if let projectID, d.entry.projectID != projectID { return false }
-            if let clientID, projectsByID[d.entry.projectID]?.clientID != clientID { return false }
+            if let projectID, d.entry.projectID != projectID {
+                return false
+            }
+            if let clientID, projectsByID[d.entry.projectID]?.clientID != clientID {
+                return false
+            }
             return true
         }
 

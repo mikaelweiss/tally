@@ -10,7 +10,7 @@ struct TimeScreen: View {
         var id: String {
             switch self {
             case .new: "new"
-            case .edit(let detail): detail.id
+            case let .edit(detail): detail.id
             }
         }
     }
@@ -56,7 +56,9 @@ struct TimeScreen: View {
                     }
                     if resting.isEmpty, store.activeTimer == nil {
                         EmptyMessage("Nothing tracked yet", message: "Each hour you track adds a mark.") {
-                            if !isClosed { WideButton("New Entry") { sheet = .new }.frame(width: 180) }
+                            if !isClosed {
+                                WideButton("New Entry") { sheet = .new }.frame(width: 180)
+                            }
                         }
                         .padding(.top, 40)
                         .listRowSeparator(.hidden)
@@ -100,18 +102,26 @@ struct TimeScreen: View {
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .new: NewEntryScreen()
-                case .edit(let detail): EditEntryScreen(detail: detail)
+                case let .edit(detail): EditEntryScreen(detail: detail)
                 }
             }
             .sheet(isPresented: $isConnecting) { ConnectView(invite: $noInvite) }
             .asks($question)
             .confirmDelete($deleting) { store.deleteEntry($0.id) }
-            .alert("Couldn’t Submit", isPresented: Binding { submitError != nil } set: { if !$0 { submitError = nil } }) {
+            .alert("Couldn’t Submit", isPresented: Binding { submitError != nil } set: {
+                if !$0 {
+                    submitError = nil
+                }
+            }) {
                 Button("OK") {}
             } message: {
                 Text(submitError ?? "")
             }
-            .alert(explainedLock?.title ?? "", isPresented: Binding { explainedLock != nil } set: { if !$0 { explainedLock = nil } }, presenting: explainedLock) { _ in
+            .alert(explainedLock?.title ?? "", isPresented: Binding { explainedLock != nil } set: {
+                if !$0 {
+                    explainedLock = nil
+                }
+            }, presenting: explainedLock) { _ in
                 Button("OK") {}
             } message: { lock in
                 Text(lock.explanation(isAdmin: store.currentWorkspace?.currentRole == .admin))
@@ -132,7 +142,9 @@ struct TimeScreen: View {
                     HStack {
                         Text("Submit Week").fontWeight(.semibold)
                         Spacer()
-                        if isSubmitting { ProgressView() }
+                        if isSubmitting {
+                            ProgressView()
+                        }
                     }
                     .contentShape(Rectangle())
                 }
@@ -157,7 +169,9 @@ struct TimeScreen: View {
         }
     }
 
-    private var canSubmit: Bool { !isSubmitting && !store.isOffline && store.activeTimer == nil }
+    private var canSubmit: Bool {
+        !isSubmitting && !store.isOffline && store.activeTimer == nil
+    }
 
     private func submit() {
         isSubmitting = true
@@ -205,7 +219,7 @@ struct TimeScreen: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail.projectName).font(.headline)
-                Text([detail.clientName, detail.taskName, lock?.label].compactMap { $0 }.joined(separator: " · "))
+                Text([detail.clientName, detail.taskName, lock?.label].compactMap(\.self).joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(Color.tallySecondary)
             }
@@ -223,7 +237,9 @@ struct TimeScreen: View {
     private var workspaceMenu: some View {
         Menu {
             Picker("Workspace", selection: Binding { store.currentWorkspace?.id } set: { id in
-                if let workspace = store.workspaces.first(where: { $0.id == id }) { store.selectWorkspace(workspace) }
+                if let workspace = store.workspaces.first(where: { $0.id == id }) {
+                    store.selectWorkspace(workspace)
+                }
             }) {
                 ForEach(store.workspaces) { Text($0.name).tag(Optional($0.id)) }
             }
@@ -275,12 +291,16 @@ private struct WeekStrip: View {
             ForEach(store.weekDays) { day in
                 let isSelected = day.dateString == DateFormatting.ymd(store.selectedDate)
                 Button {
-                    if let date = DateFormatting.parseYMD(day.dateString) { store.selectDate(date) }
+                    if let date = DateFormatting.parseYMD(day.dateString) {
+                        store.selectDate(date)
+                    }
                 } label: {
                     VStack(spacing: 7) {
                         HStack(spacing: 3) {
                             Text(day.shortLabel.prefix(1)).font(.caption.weight(.semibold))
-                            if day.isLocked { Image(systemName: "lock.fill").font(.system(size: 8)) }
+                            if day.isLocked {
+                                Image(systemName: "lock.fill").font(.system(size: 8))
+                            }
                         }
                         .foregroundStyle(isSelected ? Color.tallyText : .tallySecondary)
                         ViewThatFits(in: .horizontal) {
@@ -311,7 +331,9 @@ private struct WeekStrip: View {
         .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
             guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
             let days = drag.translation.width < 0 ? 7 : -7
-            if let date = Calendar.current.date(byAdding: .day, value: days, to: store.selectedDate) { store.selectDate(date) }
+            if let date = Calendar.current.date(byAdding: .day, value: days, to: store.selectedDate) {
+                store.selectDate(date)
+            }
         })
     }
 }

@@ -69,7 +69,9 @@ struct FormSheet<Fields: View, Leading: View>: View {
             HStack(spacing: 8) {
                 leading
                 Spacer()
-                if isWorking { ProgressView().controlSize(.small) }
+                if isWorking {
+                    ProgressView().controlSize(.small)
+                }
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 PrimaryButton(action, action: perform)
@@ -110,7 +112,9 @@ struct NewEntrySheet: View {
     @State private var question: TimerQuestion?
     @State private var errorMessage: String?
 
-    private var minutes: Int64? { TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil } }
+    private var minutes: Int64? {
+        TimeMath.parseMinutes(duration).flatMap { $0 > 0 ? $0 : nil }
+    }
 
     var body: some View {
         FormSheet(
@@ -154,7 +158,9 @@ struct NewEntrySheet: View {
             date = store.selectedDate
             mode = .finished
         }
-        if question == nil { save(on: Date()) }
+        if question == nil {
+            save(on: Date())
+        }
     }
 
     private func save(on day: Date) {

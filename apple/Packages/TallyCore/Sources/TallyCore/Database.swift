@@ -7,7 +7,7 @@ public final class TallyDatabase: Sendable {
     public init(path: String) throws {
         var config = Configuration()
         config.foreignKeysEnabled = true
-        self.queue = try DatabaseQueue(path: path, configuration: config)
+        queue = try DatabaseQueue(path: path, configuration: config)
         try Self.migrator.migrate(queue)
     }
 
@@ -18,7 +18,8 @@ public final class TallyDatabase: Sendable {
     public static func defaultAppSupportURL(appGroupID: String? = nil) throws -> URL {
         let baseDir: URL
         if let appGroupID,
-           let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+           let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
+        {
             baseDir = groupURL.appendingPathComponent("Tally", isDirectory: true)
         } else {
             let appSupport = try FileManager.default.url(
@@ -235,10 +236,10 @@ public final class TallyDatabase: Sendable {
                 t.add(column: "created_at", .text).notNull().defaults(to: "")
             }
             try db.execute(sql: """
-                UPDATE time_entries SET created_at = COALESCE(
-                    (SELECT MIN(started_at) FROM time_segments WHERE time_entry_id = time_entries.id AND deleted_at IS NULL), ''
-                )
-                """)
+            UPDATE time_entries SET created_at = COALESCE(
+                (SELECT MIN(started_at) FROM time_segments WHERE time_entry_id = time_entries.id AND deleted_at IS NULL), ''
+            )
+            """)
         }
         return migrator
     }

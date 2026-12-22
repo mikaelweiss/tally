@@ -60,7 +60,8 @@ final class IdleMonitor {
         guard let store = appStore,
               let ws = store.currentWorkspace,
               let running = store.activeTimer,
-              let _ = running.runningSegment else {
+              let _ = running.runningSegment
+        else {
             lastIdleStart = nil
             return
         }

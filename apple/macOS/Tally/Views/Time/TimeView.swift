@@ -14,8 +14,13 @@ struct TimeView: View {
     @State private var lockedEntry: TimeEntryDetail?
     @State private var deleting: TimeEntryDetail?
 
-    private var layout: Layout { navigation.timeLayout }
-    private var isWeekClosed: Bool { store.selectedTimesheet?.status == .approved }
+    private var layout: Layout {
+        navigation.timeLayout
+    }
+
+    private var isWeekClosed: Bool {
+        store.selectedTimesheet?.status == .approved
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,7 +34,9 @@ struct TimeView: View {
                 WeekStrip()
                 if store.dayEntries.isEmpty {
                     EmptyMessage("Nothing tracked yet", message: "Each hour you track adds a mark.") {
-                        if !isWeekClosed { PrimaryButton("New Entry") { navigation.isAddingEntry = true } }
+                        if !isWeekClosed {
+                            PrimaryButton("New Entry") { navigation.isAddingEntry = true }
+                        }
                     }
                 } else {
                     entryList
@@ -135,18 +142,26 @@ struct TimeView: View {
                 lockedEntry = store.dayEntries.first { ids.contains($0.id) }
             }
         }
-        .alert(lockedEntry.flatMap(lock)?.title ?? "", isPresented: Binding { lockedEntry != nil } set: { if !$0 { lockedEntry = nil } }, presenting: lockedEntry) { _ in
+        .alert(lockedEntry.flatMap(lock)?.title ?? "", isPresented: Binding { lockedEntry != nil } set: {
+            if !$0 {
+                lockedEntry = nil
+            }
+        }, presenting: lockedEntry) { _ in
             Button("OK") {}
         } message: { detail in
             Text((lock(detail) ?? .approved).explanation(isAdmin: store.isAdmin, invoiceNumber: store.invoices.first { $0.id == detail.entry.invoiceID }?.invoiceNumber))
         }
         .onDeleteCommand {
-            if let id = navigation.selectedEntry, let detail = editable([id]) { deleting = detail }
+            if let id = navigation.selectedEntry, let detail = editable([id]) {
+                deleting = detail
+            }
         }
         .confirmDelete($deleting) { store.deleteEntry($0.id) }
     }
 
-    private func lock(_ detail: TimeEntryDetail) -> TimeLock? { detail.entry.lock ?? (isWeekClosed ? .approved : nil) }
+    private func lock(_ detail: TimeEntryDetail) -> TimeLock? {
+        detail.entry.lock ?? (isWeekClosed ? .approved : nil)
+    }
 
     private func editable(_ ids: Set<TimeEntryDetail.ID>) -> TimeEntryDetail? {
         guard !isWeekClosed, let id = ids.first else { return nil }
@@ -252,7 +267,9 @@ private struct WeekStrip: View {
         HStack(spacing: 2) {
             ForEach(store.weekDays) { day in
                 DayCell(day: day, isSelected: day.dateString == DateFormatting.ymd(store.selectedDate)) {
-                    if let date = DateFormatting.parseYMD(day.dateString) { store.selectDate(date) }
+                    if let date = DateFormatting.parseYMD(day.dateString) {
+                        store.selectDate(date)
+                    }
                 }
             }
         }
@@ -331,7 +348,9 @@ extension TimeEntryDetail {
     /// When this happened, such as `9:05 AM to 11:20 AM`, or how many separate stretches it took.
     var clockRange: String? {
         guard let first = segments.first, let start = DateFormatting.parseISO(first.startedAt) else { return nil }
-        if segments.count > 1 { return "\(segments.count) sessions" }
+        if segments.count > 1 {
+            return "\(segments.count) sessions"
+        }
         let from = start.formatted(date: .omitted, time: .shortened)
         guard let end = first.endedAt.flatMap(DateFormatting.parseISO) else { return "\(from) to now" }
         return "\(from) to \(end.formatted(date: .omitted, time: .shortened))"
